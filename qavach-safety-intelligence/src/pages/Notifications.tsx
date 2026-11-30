@@ -2,8 +2,22 @@ import { useState } from 'react';
 import { ReadOnlyNote } from '../components/Shell';
 import { CHANNEL, Choice, Drawer, MultiSelect, NumberField, PRIORITY_NAME, PriorityBadge } from '../components/ui';
 import type { Channel, Policy, Role } from '../data/types';
-import { isAdmin, savePolicies, toast, useMe, usePolicies } from '../state/store';
+import { isAdmin, roleText, savePolicies, toast, useMe, usePolicies } from '../state/store';
 import './notifications.css';
+import { escalatesAfterMs, reminderDueMs } from '../lib/ops';
+import { duration } from '../lib/time';
+
+/** The order things happen in when no one reviews an alert of this level, in words. */
+function ladder(p: Policy) {
+  const most = p.remindEveryMin > 0 ? (p.remindMax ?? 3) : 0;
+  const reminders = Array.from({ length: most }, (_, i) => duration(reminderDueMs(p, i + 1)));
+  const esc = escalatesAfterMs(p);
+  return [
+    `Overdue after ${duration(p.reviewWithinSec * 1000)}`,
+    most ? `${most === 1 ? 'a reminder' : 'reminders'} at ${reminders.join(', ')}` : 'no reminders',
+    esc === null ? 'never escalated' : `escalated to the ${roleText(p.escalateTo)} at ${duration(esc)} if still not reviewed`,
+  ].join('; ') + '.';
+}
 
 const ROLES: Role[] = ['Control room operator', 'Shift supervisor', 'HSE manager', 'Terminal manager'];
 const CHANNELS: Channel[] = ['wall', 'push', 'sms', 'whatsapp', 'email', 'call'];
@@ -127,6 +141,7 @@ export function AlertConfigPanel({ onClose, inline }: { onClose: () => void; inl
                   ]}
                 />
               </div>
+              <p className="meta">{ladder(p)}</p>
             </section>
           );
         })}

@@ -10,6 +10,7 @@ import type { Alert, Camera, Priority } from '../../data/types';
 import { apiUrl } from '../../lib/backend';
 import { activityText, describeRule } from '../../lib/qai';
 import { ago, dayTime, duration, hms, useNow } from '../../lib/time';
+import { escalatesAfterMs } from '../../lib/ops';
 import { useService } from '../../state/bridge';
 import { alertAreasFor, AREAS_BY_ID, canConfigure, canReportToQhse, isOpen, roleText, TEAMS_BY_ID, useAlerts, useCameras, useMe, usePolicies, useRules, userName, USERS_BY_ID } from '../../state/store';
 import './alerts.css';
@@ -311,6 +312,7 @@ function AlertDetail({ alert, onClose }: { alert: Alert; onClose: () => void }) 
   const zoneName = cam.zones.find((z) => z.id === alert.zoneId)?.name ?? (zoneNames.length === 1 ? zoneNames[0] : undefined);
   const open = isOpen(alert);
   const dueAt = policy ? alert.at + policy.reviewWithinSec * 1000 : 0;
+  const escAfter = policy ? escalatesAfterMs(policy) : null;
 
   return (
     <section className="card adetail" aria-label={`Alert ${alert.id}`}>
@@ -338,13 +340,14 @@ function AlertDetail({ alert, onClose }: { alert: Alert; onClose: () => void }) 
             <Icon name="clock" size={17} />
             {alert.state === 'escalated' ? (
               <span>
-                Not reviewed in {duration(policy.reviewWithinSec * 1000)} · escalated to <strong>{userName(alert.escalatedTo)}</strong>
+                Not reviewed in {duration(escAfter ?? policy.reviewWithinSec * 1000)} · escalated to <strong>{userName(alert.escalatedTo)}</strong>
               </span>
             ) : policy.escalateTo === 'none' ? (
               <span>Open for {duration(now - alert.at)} · {policy.priority} alerts are not escalated</span>
             ) : (
               <span>
-                Review within {duration(policy.reviewWithinSec * 1000)} · escalates to the {roleText(policy.escalateTo)} in <strong className="mono">{duration(Math.max(0, dueAt - now))}</strong>
+                {now > dueAt ? <>Overdue by {duration(now - dueAt)}</> : <>Review within {duration(policy.reviewWithinSec * 1000)}</>} · escalates to the {roleText(policy.escalateTo)} in{' '}
+                <strong className="mono">{duration(Math.max(0, alert.at + (escAfter ?? 0) - now))}</strong>
               </span>
             )}
           </div>

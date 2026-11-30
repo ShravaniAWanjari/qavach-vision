@@ -3,6 +3,7 @@ import { describeRule, draftRecord } from '../lib/qai';
 import { AREAS, POLICIES } from './seed';
 import { duration } from '../lib/time';
 import { qavachRef } from '../lib/refs';
+import { escalatesAfterMs } from '../lib/ops';
 
 // Four weeks of believable history for the sample site, so the Overview has something real to work with: the daily rhythm of
 // a port (busy at the shift changes, quiet at night), a few cameras that keep coming up, rules that cry wolf more than others,
@@ -44,7 +45,8 @@ const NIGHT_HOURS = [1.6, 1.5, 1.4, 1.5, 1.2, 0.6, 0.1, 0.1, 0, 0, 0, 0, 0, 0, 0
 const hourWeights = (when: 'day' | 'night' | 'flat') => (when === 'night' ? NIGHT_HOURS : when === 'flat' ? Array.from({ length: 24 }, () => 1) : DAY_HOURS);
 
 const SUPERVISOR: Record<string, string> = { quay: 'u-rahul', deck: 'u-rahul', yard: 'u-sana', reefer: 'u-sana', gate: 'u-sana', hazmat: 'u-vikram', workshop: 'u-vikram', perimeter: 'u-sana' };
-const ACTION: Record<string, string> = {
+/** What was done about each rule's alerts, written when one is closed (also by the simulated control room, state/engine.ts). */
+export const ACTION: Record<string, string> = {
   'R-01': 'Worker told to use the walkway',
   'R-02': 'Work stopped until a life jacket was worn',
   'R-03': 'Area cleared and the crane operator told',
@@ -84,7 +86,8 @@ function toldAbout(rule: Rule, cam: Camera, at: number, now: number, r: () => nu
       out.push({ at, to: roleUser(role), channel, status: failed ? 'failed' : channel === 'call' ? 'sent' : seen(0.7), reason: 'alert' });
     }
   }
-  if (escalated && policy.escalateTo !== 'none') out.push({ at: at + policy.reviewWithinSec * 1000, to: roleUser(policy.escalateTo), channel: 'push', status: age > policy.reviewWithinSec * 1000 + 3 * MIN && r() < 0.5 ? 'read' : 'delivered', reason: 'escalation' });
+  const esc = escalatesAfterMs(policy);
+  if (escalated && esc !== null) out.push({ at: at + esc, to: roleUser(policy.escalateTo), channel: 'push', status: age > esc + 3 * MIN && r() < 0.5 ? 'read' : 'delivered', reason: 'escalation' });
   return out;
 }
 
@@ -103,6 +106,9 @@ function build(opts: {
   const { rule, cam, at, now, r } = opts;
   const policy = POLICIES.find((p) => p.priority === rule.priority)!;
   const target = policy.reviewWithinSec * 1000;
+  // Unreviewed alerts are reminded after their target and escalated when the reminders run out (P4 never is).
+  const esc = escalatesAfterMs(policy);
+  const manager = policy.escalateTo === 'Terminal manager' ? 'u-daniel' : 'u-vikram';
   const zone = cam.zones.find((z) => rule.zoneIds.includes(z.id));
   const confidence = 0.74 + r() * 0.24;
   const seconds = rule.durationSec + 1 + Math.floor(r() * 6);
@@ -127,21 +133,30 @@ function build(opts: {
       ...base,
       deliveries: toldAbout(rule, cam, at, now, r, true),
       state: 'escalated',
-      escalatedTo: policy.escalateTo === 'none' ? undefined : policy.escalateTo === 'Terminal manager' ? 'u-daniel' : 'u-vikram',
-      activity: [...base.activity, { at: at + target, text: `Not reviewed within ${duration(target)} · escalated`, actor: 'system' }],
+      escalatedTo: esc === null ? undefined : manager,
+      activity: [...base.activity, { at: at + (esc ?? target), text: `Not reviewed in ${duration(esc ?? target)} · escalated`, actor: 'system' }],
     };
   }
 
   const area = cam.areaId;
   const who = SUPERVISOR[area] ?? 'u-rahul';
   const night = new Date(at).getHours() >= 18 || new Date(at).getHours() < 6;
-  const breached = r() < (night ? 0.2 : 0.11);
-  const delay = breached ? target * (1.25 + r() * 3) : target * (0.12 + r() * 0.75);
+  // Most are reviewed inside the target, some late while being reminded, and a few only after escalation.
+  const late = r() < (night ? 0.3 : 0.2);
+  const breached = late && r() < 0.45;
+  const delay = !late
+    ? target * (0.12 + r() * 0.75)
+    : esc === null
+      ? target * (1.25 + r() * 3)
+      : breached
+        ? esc + Math.max(MIN, esc * (0.15 + 0.6 * r()))
+        : target + (esc - target) * (0.1 + 0.8 * r());
+  const escalated = breached && esc !== null;
   const ackAt = at + delay;
-  // Not yet acknowledged at this moment: it is still open, as a fresh alert or one past its target.
-  if (ackAt > now) return build({ ...opts, state: now - at > target ? 'open-escalated' : 'open-new' });
+  // Not yet acknowledged at this moment: it is still open, as a fresh alert or one past escalation.
+  if (ackAt > now) return build({ ...opts, state: esc !== null && now - at > esc ? 'open-escalated' : 'open-new' });
   const activity = [...base.activity];
-  if (breached) activity.push({ at: at + target, text: `Not reviewed within ${duration(target)} · escalated`, actor: 'system' });
+  if (escalated) activity.push({ at: at + esc, text: `Not reviewed in ${duration(esc)} · escalated`, actor: 'system' });
   activity.push({ at: ackAt, text: 'Reviewed in the console', actor: who });
 
   const profile = PROFILE[rule.id];
@@ -159,10 +174,10 @@ function build(opts: {
   activity.push({ at: closedAt, text: isFalse ? 'Marked as a false alarm' : `Closed · ${ACTION[rule.id] ?? 'Checked and cleared'}`, actor: who });
   // Reviewed but still being dealt with.
   if (closedAt > now) {
-    return { ...base, deliveries: toldAbout(rule, cam, at, now, r, breached), state: 'acknowledged', ackBy: who, ackAt, ackVia: 'console', activity, escalatedTo: breached ? 'u-vikram' : undefined };
+    return { ...base, deliveries: toldAbout(rule, cam, at, now, r, escalated), state: 'acknowledged', ackBy: who, ackAt, ackVia: 'console', activity, escalatedTo: escalated ? manager : undefined };
   }
   const out: Alert = { ...base, state: isFalse ? 'false-alarm' : 'resolved', ackBy: who, ackAt, ackVia: 'console', activity };
-  if (breached) out.escalatedTo = 'u-vikram';
+  if (escalated) out.escalatedTo = manager;
 
   if (reports && reportAt < now) {
     const type = rule.qavach as QavachRecordType;
@@ -222,7 +237,7 @@ export function seedOpenNow(now: number, cams: Camera[], rules: Rule[]): Alert[]
     { id: 'ALT-1034', rule: 'R-05', cam: 'YRD-18', ago: 24, state: 'open-escalated' },
     { id: 'ALT-1033', rule: 'R-03', cam: 'QUA-04', ago: 0.3, state: 'open-new' },
     { id: 'ALT-1032', rule: 'R-04', cam: 'QUA-08', ago: 11, state: 'open-new' },
-    { id: 'ALT-1031', rule: 'R-08', cam: 'GTE-04', ago: 38, state: 'open-new' },
+    { id: 'ALT-1031', rule: 'R-08', cam: 'GTE-04', ago: 17, state: 'open-new' },
   ];
   const out: Alert[] = [];
   for (const p of plan) {

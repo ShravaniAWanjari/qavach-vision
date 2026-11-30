@@ -12,6 +12,14 @@ export const LEVELS: Priority[] = ['P1', 'P2', 'P3', 'P4'];
 export const isOpenAlert = (a: Alert) => a.state === 'new' || a.state === 'escalated';
 const isHandled = (a: Alert) => a.state === 'acknowledged' || a.state === 'resolved' || a.state === 'false-alarm';
 const targetMs = (policies: Policy[], p: Priority) => (policies.find((x) => x.priority === p)?.reviewWithinSec ?? 900) * 1000;
+/** How long an alert can go unreviewed before it goes to the level's escalation contact: past its review target, and past
+ *  the reminders that follow it (the first at the target, then one every interval). Null when the level never escalates. */
+export function escalatesAfterMs(p: Policy): number | null {
+  if (p.escalateTo === 'none') return null;
+  return p.reviewWithinSec * 1000 + (p.remindEveryMin > 0 ? (p.remindMax ?? 3) * p.remindEveryMin * MIN : 0);
+}
+/** When the k-th reminder (counting from 1) is due, from when the alert was raised. */
+export const reminderDueMs = (p: Policy, k: number) => p.reviewWithinSec * 1000 + (k - 1) * p.remindEveryMin * MIN;
 export const mean = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
 export const pct = (n: number, of: number) => (of ? Math.round((n / of) * 100) : null);
 

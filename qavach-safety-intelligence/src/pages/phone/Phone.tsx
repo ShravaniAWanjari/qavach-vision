@@ -6,6 +6,7 @@ import { USERS } from '../../data/seed';
 import type { Alert, Classification, QavachRecordType } from '../../data/types';
 import { draftRecord } from '../../lib/qai';
 import { ago, duration, hm, useNow } from '../../lib/time';
+import { escalatesAfterMs } from '../../lib/ops';
 import { acknowledge, AREAS_BY_ID, isOpen, markFalse, raiseInQavach, roleText, TEAMS_BY_ID, useAlerts, useCameras, usePolicies, useRules, useSession } from '../../state/store';
 import './phone.css';
 
@@ -303,7 +304,7 @@ function PhoneAlert({ id, userId }: { id: string; userId: string }) {
     );
 
   const open = isOpen(alert);
-  const due = policy ? alert.at + policy.reviewWithinSec * 1000 - now : 0;
+  const due = policy ? alert.at + (escalatesAfterMs(policy) ?? 0) - now : 0;
 
   return (
     <>

@@ -29,9 +29,15 @@ const files = import.meta.glob<Setup>('../data/demo-state.json', { eager: true, 
  *  one (every time on an alert moves with it) so the Action Centre looks like a live shift, not like alerts left for a day. */
 const OPEN_AGES_MIN = [0.3, 1, 3, 9, 11, 24, 38];
 const isOpenAlert = (a: Alert) => a.state === 'new' || a.state === 'escalated';
+/** An open alert as it was raised: what the shift had done about it when the file was saved (reminders, escalation) is
+ *  dropped, so the console's own follow-up (state/engine.ts) runs from the alert's new age, by the current alert levels. */
+const asRaised = (a: Alert): Alert => {
+  const { escalatedTo: _to, simFrom: _from, ...rest } = a;
+  return { ...rest, state: 'new', deliveries: a.deliveries.filter((d) => d.reason === 'alert'), activity: a.activity.slice(0, 1) };
+};
 
 /** The bundled set-up with its times moved to `now`: history keeps the age it had when it was saved, and the open alerts are
- *  fresh. Nothing is added or removed. */
+ *  fresh, as raised. Nothing is added or removed. */
 export function demoSetup(now: number): Setup | undefined {
   const file = Object.values(files)[0];
   if (!file?.cameras?.length) return undefined;
@@ -41,7 +47,7 @@ export function demoSetup(now: number): Setup | undefined {
   const retimed = new Map<string, Alert>();
   open.forEach((a, i) => {
     const minutes = OPEN_AGES_MIN[i] ?? OPEN_AGES_MIN[OPEN_AGES_MIN.length - 1] + (i - OPEN_AGES_MIN.length + 1) * 7;
-    retimed.set(a.id, shift(a, now - minutes * 60000 - a.at));
+    retimed.set(a.id, shift(asRaised(a), now - minutes * 60000 - a.at));
   });
   return { ...moved, alerts: moved.alerts.map((a) => retimed.get(a.id) ?? a), exportedAt: now };
 }

@@ -229,6 +229,8 @@ export interface Alert {
   deliveries: Delivery[];
   activity: ActivityEntry[];
   qavach?: QavachRecord;
+  /** Demo only: when the simulated control room started timing its review of this alert (state/engine.ts). */
+  simFrom?: number;
 }
 
 export type PinnedLayout = '1' | '2x2' | '1+5' | '2x3' | '3x3';

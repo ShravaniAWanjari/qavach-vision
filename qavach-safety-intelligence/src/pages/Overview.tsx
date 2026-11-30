@@ -70,7 +70,7 @@ export function Overview() {
   const allAlerts = useAlerts();
   const rules = useRules();
   const policies = usePolicies();
-  const clock = useNow(30000);
+  const clock = useNow(10000);
   const [refreshed, setRefreshed] = useState(0);
   const now = Math.max(clock, refreshed);
   const [params, setParams] = useSearchParams();

@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { detectedText, draftRecord } from '../lib/qai';
 import { duration, hm } from '../lib/time';
+import { escalatesAfterMs, reminderDueMs } from '../lib/ops';
+import { ACTION as CLOSED_WITH } from '../data/history';
 import type { Alert, Camera, Delivery, Policy, Rule, Zone } from '../data/types';
 import type { BackendEvent } from '../lib/backend';
 import {
@@ -12,10 +14,13 @@ import {
   AREAS_BY_ID,
   cameraStore,
   escalate,
+  markFalse,
   nextAlertId,
   peopleFor,
+  planReview,
   policyStore,
   raiseInQavach,
+  resolve,
   ruleStore,
   sessionStore,
   toast,
@@ -25,8 +30,8 @@ import {
 // Stands in for the event service and the notification service. It raises
 // alerts from the live rules, follows the saved notification policy for each
 // alert level (who is told, on which channel, reminders, escalation when no
-// one acknowledges in time) and has supervisors acknowledge some alerts from
-// their phones. Screens react to the stores it writes.
+// one acknowledges in time) and plays a control room that reviews, reports and
+// closes alerts at a realistic pace. Screens react to the stores it writes.
 
 const SEC = 1000;
 const LEADER_KEY = 'qsi.v1.engine.leader';
@@ -49,7 +54,7 @@ export function isLeader(now: number) {
 
 const BASE_ACTIVITY: Record<string, number> = { quay: 7, deck: 5, yard: 2, reefer: 2, gate: 6, workshop: 3, hazmat: 1, perimeter: 1 };
 const WEIGHT: Record<string, number> = { P1: 1, P2: 3, P3: 3, P4: 2 };
-const MAX_OPEN = 6;
+const MAX_OPEN = 8;
 
 export function scheduleActive(rule: Rule, now: number) {
   const h = new Date(now).getHours();
@@ -296,56 +301,128 @@ function generate(now: number) {
   }
 }
 
+// ── The simulated control room ──
+// Reviews keep pace with the alerts coming in but run a little behind, as a real shift does. A little under half the
+// alerts are reviewed inside their target; about 30% late, after the reminders have started but before escalation
+// (overdue); the rest are escalated when the reminders run out, and the manager reviews them some minutes later. With the
+// simulated cameras that comes to about 6-7 open, 3-4 of them overdue and 1-2 escalated at any time. Simulated
+// cameras' alerts are sometimes false alarms; real detections never are. Reviewed alerts are reported to QHSE as the
+// level's policy says and closed a while later. Every timing comes from the alert itself, so all windows and reloads
+// agree, and steps that fell due while no window was open are caught up with the times they were due.
+
+function seeded(key: string) {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  return () => {
+    h = (h + 0x6d2b79f5) | 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface Plan {
+  reviewAt: number;
+  falseAlarm: boolean;
+  /** A reviewer-decides level: when the reviewer reports it to QHSE, or null when they do not. */
+  reportAt: number | null;
+  closeAt: number;
+  phone: boolean;
+}
+
+function planFor(a: Alert, p: Policy, from: number): Plan {
+  const r = seeded(`${a.id}:${a.at}`);
+  const target = p.reviewWithinSec * SEC;
+  const esc = escalatesAfterMs(p);
+  const [u, v] = [r(), r()];
+  let delay: number;
+  if (u < 0.45) delay = target * (0.3 + 0.6 * v); // inside the target
+  else if (u < 0.74 || esc === null) delay = esc === null ? target * (1.1 + 0.8 * v) : target + (esc - target) * (0.05 + 0.5 * v); // late, while reminded
+  else delay = esc + Math.max(2 * 60 * SEC, esc * (0.3 + 0.7 * v)); // escalated first, then the manager gets to it
+  const reviewAt = Math.max(from, a.at) + delay;
+  const falseAlarm = !a.eventId && r() < (a.priority === 'P4' ? 0.25 : 0.12);
+  const reportAt = !falseAlarm && p.qavach === 'reviewer-decides' && r() < 0.6 ? reviewAt + (2 + 8 * r()) * 60 * SEC : null;
+  return { reviewAt, falseAlarm, reportAt, closeAt: Math.max(reviewAt, reportAt ?? 0) + (4 + 21 * r()) * 60 * SEC, phone: r() < (a.priority === 'P1' || a.priority === 'P2' ? 0.6 : 0.25) };
+}
+
+/** Raises the QHSE record a review asks for, as whoever reviewed it. */
+function report(a: Alert, cam: Camera, rule: Rule, by: string, at: number, source: 'mobile' | 'manual') {
+  const d = draftRecord(a, cam, rule, AREAS_BY_ID[cam.areaId], hm(a.at));
+  return raiseInQavach(a.id, { ...d, createdBy: by, source }, at);
+}
+
 function followUp(now: number) {
   const policies = new Map(policyStore.get().map((p) => [p.priority, p]));
   const cams = new Map(cameraStore.get().map((c) => [c.id, c]));
   const rules = new Map(ruleStore.get().map((r) => [r.id, r]));
-  for (const a of alertStore.get()) {
-    if (a.state !== 'new' && a.state !== 'escalated') continue;
-    const p = policies.get(a.priority);
-    const cam = cams.get(a.cameraId);
-    if (!p || !cam) continue;
-    const age = now - a.at;
+  const current = (id: string) => alertStore.get().find((x) => x.id === id);
+  // A toast only for what happens now, not for steps caught up after a reload.
+  const say = (at: number, text: string, opts?: Parameters<typeof toast>[1]) => now - at < 5 * SEC && toast(text, opts);
 
-    // Escalate when no one acknowledges in time.
-    if (a.state === 'new' && p.escalateTo !== 'none' && age > p.reviewWithinSec * SEC) {
-      const to = peopleFor(p.escalateTo, cam)[0];
-      if (to) {
-        escalate(a.id, to.id, 'system', `not reviewed within ${duration(p.reviewWithinSec * SEC)}`);
-        toast(`${a.id} escalated to ${to.name} (${to.role})`, { tone: 'alert', link: `/alerts/${a.id}` });
-      }
+  for (const first of alertStore.get()) {
+    const open = first.state === 'new' || first.state === 'escalated';
+    // Alerts the control room has not started on yet: start timing now, or from when they were raised if that was just now.
+    if (open && first.simFrom === undefined) {
+      planReview(first.id, now - first.at < 60 * SEC ? first.at : now);
       continue;
     }
+    if (first.simFrom === undefined || first.state === 'resolved' || first.state === 'false-alarm') continue;
+    const p = policies.get(first.priority);
+    const cam = cams.get(first.cameraId);
+    const rule = rules.get(first.ruleId);
+    if (!p || !cam) continue;
+    const plan = planFor(first, p, first.simFrom);
+    const esc = escalatesAfterMs(p);
+    const boss = esc === null ? undefined : peopleFor(p.escalateTo, cam)[0];
+    const told = p.notify.flatMap((role) => peopleFor(role, cam));
+    const most = p.remindEveryMin > 0 && told.length ? (p.remindMax ?? 3) : 0;
 
-    // Reminders to the people told first, as many as the level allows.
-    const most = p.remindMax ?? 3;
-    if (p.remindEveryMin > 0) {
-      const reminders = a.deliveries.filter((d) => d.reason === 'reminder');
-      const sent = new Set(reminders.map((d) => d.at)).size;
-      const last = Math.max(a.at, ...reminders.map((d) => d.at));
-      if (sent < most && now - last >= p.remindEveryMin * 60 * SEC) {
-        const to = p.notify.flatMap((role) => peopleFor(role, cam));
-        addDeliveries(
-          a.id,
-          to.map((u) => ({ at: now, to: u.id, channel: 'push' as const, status: 'delivered' as const, reason: 'reminder' as const })),
-          { at: now, actor: 'system', text: `Reminder ${sent + 1} of ${most} sent to ${to.map((u) => u.name).join(', ')}` },
-        );
+    // The open steps, earliest first, until the alert is reviewed or nothing more is due.
+    for (let guard = 0; guard < 8; guard++) {
+      const a = current(first.id);
+      if (!a || (a.state !== 'new' && a.state !== 'escalated')) break;
+      const reminded = new Set(a.deliveries.filter((d) => d.reason === 'reminder').map((d) => d.at)).size;
+      const remindAt = a.state === 'new' && reminded < most ? a.at + reminderDueMs(p, reminded + 1) : Infinity;
+      const escalateAt = a.state === 'new' && esc !== null && boss ? a.at + esc : Infinity;
+      const at = Math.min(remindAt, escalateAt, plan.reviewAt);
+      if (at > now) break;
+
+      if (at === plan.reviewAt) {
+        // The manager reviews what was escalated to them; otherwise the first person told does.
+        const who = a.state === 'escalated' && a.escalatedTo ? a.escalatedTo : (told[0] ?? peopleFor('Shift supervisor', cam)[0])?.id;
+        if (!who) break;
+        const via = plan.phone ? 'mobile' : 'console';
+        if (plan.falseAlarm) {
+          markFalse(a.id, who, 'Checked on camera, nothing there', at);
+          break;
+        }
+        acknowledge(a.id, who, via, plan.phone ? 'On my way' : undefined, at);
+        const manager = a.state === 'escalated';
+        if (p.qavach === 'on-acknowledge' && rule && rule.qavach !== 'none' && !a.qavach) {
+          const ref = report(a, cam, rule, who, at, via === 'mobile' ? 'mobile' : 'manual');
+          say(at, `${userName(who)} reviewed ${a.id}${manager ? ' after escalation' : via === 'mobile' ? ' on the phone' : ''} · ${ref} reported to QHSE`, { link: `/alerts/${a.id}` });
+        } else if (manager || via === 'mobile') say(at, `${userName(who)} reviewed ${a.id}${manager ? ' after escalation' : ' on the phone'}`, { link: `/alerts/${a.id}` });
+        break;
       }
+      if (at === escalateAt && boss) {
+        escalate(a.id, boss.id, 'system', `not reviewed in ${duration(esc ?? 0)}${most ? `, ${most} reminder${most === 1 ? '' : 's'} unanswered` : ''}`, at);
+        say(at, `${a.id} escalated to ${boss.name} (${boss.role})`, { tone: 'alert', link: `/alerts/${a.id}` });
+        continue;
+      }
+      // Reminders to the people told first: the first at the review target, then one every interval.
+      addDeliveries(
+        a.id,
+        told.map((u) => ({ at, to: u.id, channel: 'push' as const, status: 'delivered' as const, reason: 'reminder' as const })),
+        { at, actor: 'system', text: `Reminder ${reminded + 1} of ${most} sent to ${told.map((u) => u.name).join(', ')}` },
+      );
     }
 
-    // A supervisor acknowledges some medium and high alerts from the phone.
-    const n = Number(a.id.replace(/\D/g, ''));
-    if (a.state === 'new' && (a.priority === 'P2' || a.priority === 'P3') && n % 2 === 1 && n > 1042 && age > 150 * SEC) {
-      const sup = peopleFor('Shift supervisor', cam)[0];
-      if (!sup) continue;
-      acknowledge(a.id, sup.id, 'mobile', 'On my way');
-      const rule = rules.get(a.ruleId);
-      if (p.qavach === 'on-acknowledge' && rule && rule.qavach !== 'none') {
-        const d = draftRecord(a, cam, rule, AREAS_BY_ID[cam.areaId], hm(a.at));
-        const ref = raiseInQavach(a.id, { ...d, createdBy: sup.id, source: 'mobile' });
-        toast(`${userName(sup.id)} acknowledged ${a.id} on the phone · ${ref} reported to QHSE`, { link: `/alerts/${a.id}` });
-      } else toast(`${userName(sup.id)} acknowledged ${a.id} on the phone`, { link: `/alerts/${a.id}` });
-    }
+    // After its review: the QHSE record when the reviewer decides to raise one, then closed. Only alerts this control
+    // room reviewed (reviewed at exactly the planned moment); one a person handled in the console is left to them.
+    const a = current(first.id);
+    if (!a || a.state !== 'acknowledged' || a.ackAt !== plan.reviewAt || !a.ackBy) continue;
+    if (plan.reportAt !== null && plan.reportAt <= now && !a.qavach && rule && rule.qavach !== 'none') report(a, cam, rule, a.ackBy, plan.reportAt, 'manual');
+    if (plan.closeAt <= now) resolve(a.id, a.ackBy, (rule && CLOSED_WITH[rule.id]) ?? 'Checked and cleared', plan.closeAt);
   }
 }
 

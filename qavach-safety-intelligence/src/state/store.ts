@@ -171,48 +171,53 @@ export function addAlert(a: Alert) {
   alertStore.set((list) => [a, ...list]);
 }
 
-export function acknowledge(id: string, by: string, via: Alert['ackVia'], text?: string) {
+// `at` lets the simulated control room (state/engine.ts) record a step at the moment it was due, when it catches up on
+// steps that fell due while no window was open. People acting in the console always act now.
+export function acknowledge(id: string, by: string, via: Alert['ackVia'], text?: string, at = Date.now()) {
   patch(id, (a) =>
     note(
-      { ...a, state: 'acknowledged', ackBy: by, ackAt: Date.now(), ackVia: via },
-      { at: Date.now(), actor: by, text: `Reviewed ${via === 'mobile' ? 'on the phone' : via === 'wall' ? 'on the video wall' : 'in the console'}${text ? ` · "${text}"` : ''}` },
+      { ...a, state: 'acknowledged', ackBy: by, ackAt: at, ackVia: via },
+      { at, actor: by, text: `Reviewed ${via === 'mobile' ? 'on the phone' : via === 'wall' ? 'on the video wall' : 'in the console'}${text ? ` · "${text}"` : ''}` },
     ),
   );
 }
 
-export function raiseInQavach(id: string, rec: Omit<QavachRecord, 'ref' | 'at'>) {
+export function raiseInQavach(id: string, rec: Omit<QavachRecord, 'ref' | 'at'>, at = Date.now()) {
   const ref = nextQavachRef(rec.type);
-  patch(id, (a) =>
-    note({ ...a, qavach: { ...rec, ref, at: Date.now() } }, { at: Date.now(), actor: rec.createdBy, text: `${rec.type} ${ref} reported to QHSE` }),
-  );
+  patch(id, (a) => note({ ...a, qavach: { ...rec, ref, at } }, { at, actor: rec.createdBy, text: `${rec.type} ${ref} reported to QHSE` }));
   return ref;
+}
+
+/** When the simulated control room starts timing its review of an alert (state/engine.ts). */
+export function planReview(id: string, from: number) {
+  patch(id, (a) => ({ ...a, simFrom: from }));
 }
 
 export function assign(id: string, to: string, by: string) {
   patch(id, (a) => note({ ...a, assignee: to }, { at: Date.now(), actor: by, text: `Assigned to ${userName(to)}` }));
 }
 
-export function escalate(id: string, to: string, by: string, reason: string) {
+export function escalate(id: string, to: string, by: string, reason: string, at = Date.now()) {
   patch(id, (a) =>
     note(
       {
         ...a,
         state: a.state === 'new' ? 'escalated' : a.state,
         escalatedTo: to,
-        deliveries: [...a.deliveries, { at: Date.now(), to, channel: 'push', status: 'delivered', reason: 'escalation' }, { at: Date.now(), to, channel: 'call', status: 'sent', reason: 'escalation' }],
+        deliveries: [...a.deliveries, { at, to, channel: 'push', status: 'delivered', reason: 'escalation' }, { at, to, channel: 'call', status: 'sent', reason: 'escalation' }],
       },
-      { at: Date.now(), actor: by, text: `Escalated to ${userName(to)} · ${reason}` },
+      { at, actor: by, text: `Escalated to ${userName(to)} · ${reason}` },
     ),
   );
 }
 
-export function resolve(id: string, by: string, text: string) {
-  patch(id, (a) => note({ ...a, state: 'resolved' }, { at: Date.now(), actor: by, text: `Closed${text ? ` · ${text}` : ''}` }));
+export function resolve(id: string, by: string, text: string, at = Date.now()) {
+  patch(id, (a) => note({ ...a, state: 'resolved' }, { at, actor: by, text: `Closed${text ? ` · ${text}` : ''}` }));
 }
 
-export function markFalse(id: string, by: string, text: string) {
+export function markFalse(id: string, by: string, text: string, at = Date.now()) {
   patch(id, (a) =>
-    note({ ...a, state: 'false-alarm', ackBy: a.ackBy ?? by, ackAt: a.ackAt ?? Date.now() }, { at: Date.now(), actor: by, text: `Marked as a false alarm${text ? ` · ${text}` : ''}` }),
+    note({ ...a, state: 'false-alarm', ackBy: a.ackBy ?? by, ackAt: a.ackAt ?? at }, { at, actor: by, text: `Marked as a false alarm${text ? ` · ${text}` : ''}` }),
   );
 }
 

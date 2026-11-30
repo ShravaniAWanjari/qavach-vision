@@ -9,6 +9,7 @@ import { CONDITION_LABEL, defaultRuleName, describeRule, draftRuleFromText, SCHE
 import { collisionFields, countField, doesWhatOptions, gatherField, nearFields, speedFields, spillFields, LOOKS_FOR, looksOf, switchLooks, type Looks } from '../../lib/usecases';
 import { apiUrl } from '../../lib/backend';
 import { duration, hm } from '../../lib/time';
+import { escalatesAfterMs } from '../../lib/ops';
 import { useMatches } from '../../state/bridge';
 import { previewFor } from '../../state/engine';
 import { deleteRule, isAdmin, nextRuleId, roleText, saveRule, toast, useCameras, useMe, usePolicies, useRules, userName } from '../../state/store';
@@ -480,7 +481,7 @@ export function RuleEditor() {
               {policy && (
                 <span className="field__hint">
                   {policy.channels.map((c) => CHANNEL[c].label).join(', ')} to the {policy.notify.map(roleText).join(' and ')}
-                  {policy.escalateTo !== 'none' ? `; escalates to the ${roleText(policy.escalateTo)} if not reviewed in ${duration(policy.reviewWithinSec * 1000)}` : ''}.{' '}
+                  {policy.escalateTo !== 'none' ? `; escalates to the ${roleText(policy.escalateTo)} if still not reviewed after ${duration(escalatesAfterMs(policy) ?? 0)}` : ''}.{' '}
                   <Link to="/configuration/alerts">Open alert configuration</Link>
                 </span>
               )}
@@ -813,7 +814,7 @@ function AlertPreview({ alert, onClose }: { alert: Alert; onClose: () => void })
         </div>
         {policy && (
           <span className="meta">
-            Review within {duration(policy.reviewWithinSec * 1000)}{policy.reportWithinSec ? `, report within ${duration(policy.reportWithinSec * 1000)}` : ''}{policy.escalateTo !== 'none' ? `, then it escalates to the ${roleText(policy.escalateTo)}` : ''}.
+            Review within {duration(policy.reviewWithinSec * 1000)}{policy.reportWithinSec ? `, report within ${duration(policy.reportWithinSec * 1000)}` : ''}{policy.escalateTo !== 'none' ? `; it escalates to the ${roleText(policy.escalateTo)} if still not reviewed after ${duration(escalatesAfterMs(policy) ?? 0)}` : ''}.
           </span>
         )}
       </div>
