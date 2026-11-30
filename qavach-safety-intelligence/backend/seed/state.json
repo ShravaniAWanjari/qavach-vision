@@ -48,7 +48,7 @@
    "source": {
     "kind": "upload",
     "url": "",
-    "uploadId": "5a3b1e000007",
+    "uploadId": "5a3b1e00000f",
     "user": "",
     "password": ""
    }
@@ -278,7 +278,7 @@
    "source": {
     "kind": "upload",
     "url": "",
-    "uploadId": "5a3b1e000007",
+    "uploadId": "5a3b1e000010",
     "user": "",
     "password": ""
    }
@@ -289,25 +289,25 @@
    "zones": [
     {
      "id": "GTE-54-Z-1",
-     "name": "Vehicle lane",
+     "name": "Walkway and lane",
      "purpose": "restricted",
      "kind": "polygon",
      "points": [
       [
-       10.0,
-       50.0
+       33.0,
+       25.0
       ],
       [
-       85.0,
-       50.0
+       100.0,
+       25.0
       ],
       [
-       85.0,
-       98.0
+       100.0,
+       100.0
       ],
       [
-       10.0,
-       98.0
+       36.0,
+       100.0
       ]
      ]
     }
@@ -315,7 +315,7 @@
    "source": {
     "kind": "upload",
     "url": "",
-    "uploadId": "5a3b1e000007",
+    "uploadId": "5a3b1e000011",
     "user": "",
     "password": ""
    }
