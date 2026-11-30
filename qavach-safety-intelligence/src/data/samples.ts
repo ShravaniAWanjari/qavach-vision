@@ -11,6 +11,9 @@ export const SAMPLE_VIDEOS = [
   { id: '5a3b1e000009', label: 'Crowd Limit Exceeded Sample', cameraName: 'Berth 2 · night apron', fileName: 'berth-2-night-apron.mp4' },
   { id: '5a3b1e00000a', label: 'Phone Usage Sample', cameraName: 'Gate · guard post', fileName: 'gate-guard-post.mp4' },
   { id: '5a3b1e00000b', label: 'Vehicle Speeding Sample', cameraName: 'Terminal car park', fileName: 'terminal-car-park.mp4' },
+  { id: '5a3b1e00000c', label: 'Oil Spill Sample', cameraName: 'Berth 1 · fuel hose quay', fileName: 'berth-1-fuel-hose-quay.mp4' },
+  { id: '5a3b1e00000d', label: 'Vehicle Collision Sample', cameraName: 'Yard · forklift and utility lane', fileName: 'yard-forklift-lane.mp4' },
+  { id: '5a3b1e00000e', label: 'Near Miss Sample', cameraName: 'Yard · forklift crossing', fileName: 'yard-forklift-crossing.mp4' },
 ] as const;
 
 /** Pictures taken from each sample video (public/fallback/<id>/1.jpg to <FALLBACK_FRAMES>.jpg). A camera on a sample video shows them

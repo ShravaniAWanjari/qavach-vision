@@ -33,9 +33,12 @@ type Status = CameraStatus & {
   stream_fps?: number;
   frames?: number;
   frameMs?: number;
+  analysedFps?: number;
   stageMs?: Record<string, number>;
   ruleStatus?: RuleStatus[];
   position?: number;
+  /** DEMO: its sample video was analysed once and now plays on without detection. */
+  analysedOnce?: boolean;
 };
 
 let started = false;
@@ -52,7 +55,11 @@ const quiet = () => {
 };
 const nameOf = (id: string) => cameraStore.get().find((c) => c.id === id)?.name ?? '';
 const running = (s: Status) => s.state === 'running';
-const slow = (s: Status) => running(s) && s.detecting && (s.frames ?? 0) > 2 && (s.frameMs ?? 0) > 1000 / SLOW_FPS;
+/** Frames a second this camera really gets: measured by the service, else worked out from its time per frame. */
+const rate = (s: Status) => s.analysedFps ?? (s.frameMs ? 1000 / s.frameMs : s.fps);
+/** The service may hold every camera to a rate (no GPU); a camera is slow only when it falls well short of what it may have. */
+let maxFps = 0;
+const slow = (s: Status) => running(s) && s.detecting && (s.frames ?? 0) > 2 && rate(s) < 0.9 * (maxFps > 0 ? Math.min(SLOW_FPS, maxFps) : SLOW_FPS);
 const slowest = (s: Status) => {
   const entries = Object.entries(s.stageMs ?? {}).sort((a, b) => b[1] - a[1]);
   return entries.length ? `${entries[0][0]} ${Math.round(entries[0][1])} ms` : '';
@@ -67,13 +74,16 @@ function report(statuses: Record<string, Status>) {
   const all = ids.map((id) => statuses[id]);
   const rules = all.flatMap((s) => s.ruleStatus ?? []);
   const rulesOn = rules.filter((r) => r.status.startsWith('running')).length;
+  const once = ids.filter((id) => statuses[id].analysedOnce);
   const slowIds = ids.filter((id) => slow(statuses[id]));
   const down = ids.filter((id) => !running(statuses[id]));
   const noSource = cameraStore.get().filter((c) => !c.source).length;
   console.info(
     `${TAG} %c${ids.length} of our cameras on the detection service${device ? ` (models on ${device === 'cpu' ? `the CPU, no GPU${runtime === 'openvino' ? ', with OpenVINO' : ', with PyTorch'}` : device})` : ''}: ${ids.length - down.length} running${down.length ? `, ${down.length} not` : ''}` +
       ` · ${rulesOn} of ${rules.length} rules running` +
-      (slowIds.length ? ` · ${slowIds.length} slow (under ${SLOW_FPS} frames a second)` : '') +
+      (maxFps > 0 ? ` · each camera held to ${maxFps} frame${maxFps === 1 ? '' : 's'} a second` : '') +
+      (once.length ? ` · ${once.length} sample video${once.length === 1 ? '' : 's'} analysed once, now playing without detection` : '') +
+      (slowIds.length ? ` · ${slowIds.length} slow (under ${maxFps > 0 ? Math.min(SLOW_FPS, maxFps) : SLOW_FPS} frames a second)` : '') +
       (noSource ? ` · ${noSource} cameras on the console have no video and are not analysed` : ''),
     STYLE,
     'font-weight:normal',
@@ -88,7 +98,7 @@ function report(statuses: Record<string, Status>) {
             location: nameOf(id),
             state: s.state + (s.error ? `: ${s.error}` : ''),
             'rules running': rulesLine(s),
-            'frames/s analysed': !running(s) ? '' : s.detecting ? (s.frameMs ? Math.round(10000 / s.frameMs) / 10 : s.fps) : 'preview only',
+            'frames/s analysed': !running(s) ? '' : s.detecting ? Math.round(rate(s) * 10) / 10 : s.analysedOnce ? 'analysed once' : 'preview only',
             'frames/s from camera': s.stream_fps || s.source_fps || '',
             'ms per frame': running(s) && s.frameMs ? Math.round(s.frameMs) : '',
             'slowest stage': running(s) ? slowest(s) : '',
@@ -100,7 +110,7 @@ function report(statuses: Record<string, Status>) {
       }),
     ),
   );
-  const off = ids.flatMap((id) => (statuses[id].ruleStatus ?? []).filter((r) => !r.status.startsWith('running')).map((r) => ({ camera: id, rule: `${r.id} ${r.name}`, why: r.status })));
+  const off = ids.flatMap((id) => (statuses[id].ruleStatus ?? []).filter((r) => !r.status.startsWith('running') && !r.status.startsWith('analysed once')).map((r) => ({ camera: id, rule: `${r.id} ${r.name}`, why: r.status })));
   if (off.length) {
     console.info(`${TAG} %c${off.length} rule${off.length === 1 ? '' : 's'} not running:`, WARN, 'font-weight:normal');
     console.table(off);
@@ -157,9 +167,10 @@ let runtime = '';
 async function poll(force = false) {
   try {
     if (!device || force) {
-      const h = (await backend.health()) as { device?: string | null; runtime?: string | null };
+      const h = (await backend.health()) as { device?: string | null; runtime?: string | null; maxFps?: number | null };
       device = h.device ?? '';
       runtime = h.runtime ?? '';
+      maxFps = h.maxFps ?? 0;
     }
     const r = await backend.poll(Number.MAX_SAFE_INTEGER);
     const statuses = ours(r.cameras as Record<string, Status>);

@@ -86,7 +86,7 @@ def bad(error):
 @app.get('/api/health')
 def health():
     return dict(ok=True, epoch=registry.epoch, detector=registry.detector_loaded, device=registry.device, runtime=registry.runtime,
-                cameras=len(registry.cameras), rules=len(registry.rules))
+                maxFps=config.max_fps() if registry.detector_loaded else None, cameras=len(registry.cameras), rules=len(registry.rules))
 
 
 # ── sources: upload, test connection, still frames ───────────────────────────────────────────────────────────────

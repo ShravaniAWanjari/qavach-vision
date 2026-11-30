@@ -123,6 +123,12 @@ function alertText(rule: Rule, zone: Zone | undefined): { title: string; detail:
       return { title: rule.name, detail: `Phone in use in ${zn} for ${seen}s${need}` };
     case 'down':
       return { title: rule.name, detail: `Person down in ${zn} for ${seen}s${need}` };
+    case 'collision':
+      return { title: rule.name, detail: `Collision in ${zn}${need}` };
+    case 'nearmiss':
+      return { title: rule.name, detail: `Near miss in ${zn}${need}` };
+    case 'spill':
+      return { title: rule.name, detail: `Liquid spill in ${zn} for ${seen}s${need}` };
   }
 }
 

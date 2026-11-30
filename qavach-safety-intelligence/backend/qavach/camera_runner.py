@@ -4,6 +4,8 @@ publishes a live preview plus alert events.
 A camera with no usable rule still runs as a preview, so the video wall and the zone editor have a picture."""
 import contextlib
 import logging
+import hashlib
+import json
 import math
 import threading
 import time
@@ -40,6 +42,8 @@ BUFFER_FPS = PREVIEW_ONLY_FPS   # frames a second kept in the live buffer: above
 # seconds. Box positions go out as data (the browser draws them), so no picture is drawn on here at all.
 WATCH_SECONDS = 5.0
 CLIP_FPS = 3                 # pictures a second kept for an alert clip of a live camera (24 kept: the last 8 seconds)
+ANALYSE_ONCE_FPS = 5               # DEMO: a sample video analysed only once is stepped through at this many frames a second
+MOMENT_FRAMES = 64                 # frames kept for the picture of a collision or near miss (about 6 s at 10 a second)
 CLIP_WIDTH = 640             # their width when nobody is watching (a watched camera reuses the live picture)
 STATES = ('seen', 'inside', 'waiting', 'flagged')
                                 # and the preview rate of a camera without rules; the others are read past, not compressed
@@ -109,11 +113,17 @@ def detect_floor(engines, needs):
     return min(floors) if floors else PERSON_TRACK_FLOOR
 
 
+# Rules that look at where people are in this frame, not at who they are from one frame to the next: a collision matches
+# objects by place and size, a spill leaves out where people stand, a left object only asks whether someone is beside it.
+PEOPLE_BY_PLACE = ('spill', 'collision', 'nearmiss', 'abandoned')
+
+
 def needs_tracker(engines):
-    """Whether a camera's rules need the people tracker. A people crowd only needs a count, which the person boxes give (and
-    the tracker's re-identification model costs seconds a frame on a CPU in a busy scene), so a camera whose only people rules
-    are crowd rules runs without it."""
-    people = [e for e, _ in engines if 'person' in engine_needs(e)]
+    """Whether a camera's rules need the people tracker, the most costly stage on a CPU (its re-identification model costs
+    hundreds of milliseconds a frame in a busy scene). Only rules that follow one person over time need it: how long someone
+    stays, where they came from, how fast they move, a posture or phone held for a while. A people crowd only needs a count,
+    and the PEOPLE_BY_PLACE rules only where people are: they get this frame's person boxes instead."""
+    people = [e for e, _ in engines if 'person' in engine_needs(e) and e.kind not in PEOPLE_BY_PLACE]
     return bool(people) and not all(e.kind in ('crowd', 'gathering') and e.subject == 'person' for e in people)
 
 
@@ -225,6 +235,24 @@ class LiveReader(threading.Thread):
 
 
 log = logging.getLogger('qavach.runner')
+
+_analysed_lock = threading.Lock()
+
+
+def _analysed():
+    """Camera id -> the set-up its uploaded video was last analysed with in full (config.ANALYSED_FILE)."""
+    try:
+        return json.loads(config.ANALYSED_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _mark_analysed(cam_id, signature):
+    with _analysed_lock:
+        done = _analysed()
+        done[cam_id] = signature
+        config.ANALYSED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.ANALYSED_FILE.write_text(json.dumps(done))
 
 
 def _zones_box(engine, shape):
@@ -340,6 +368,9 @@ class CameraRunner:
         self.detect_classes = (((PERSON_CLASS,) if 'person' in needs else ()) + (VEHICLE_CLASSES if 'vehicle' in needs else ())
                                + (OBJECT_CLASSES if 'object' in needs else ()) + ((PHONE_CLASS,) if 'phone' in needs else ()))
         self.detect_floor = detect_floor(engines, needs)
+        # A collision or near miss is judged a few seconds after the moment itself, so those cameras keep the last seconds of
+        # frames (as JPEGs) and the alert's picture is the moment of contact, not the scene when the verdict came.
+        self.moments = deque(maxlen=MOMENT_FRAMES) if any(e.kind in ('collision', 'nearmiss') for e, _ in engines) else None
         return needs
 
     def _poses(self, crop, tracks, region):
@@ -376,10 +407,16 @@ class CameraRunner:
         fps = fps if 1 <= fps <= 120 else 25.0
         width, height = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)), int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
         engines = self._build_engines(width, height)
-        self._engines = engines
         if self.fire_cache is None or self.fire_cache[0] != (width, height):
             self.fire_cache = ((width, height), self._build_fire_engines(width, height))
         fire_engines = self.fire_cache[1]
+        # DEMO: an uploaded video analysed once already with this very set-up plays on without detection (config).
+        once = self._once_signature()
+        self.analysed_once = bool(once) and _analysed().get(self.camera['id']) == once
+        if self.analysed_once:
+            engines, fire_engines = [], []
+        self._engines = engines
+        self.stats['analysedOnce'] = self.analysed_once
         tracker = detector = region = fire_detector = None
         reader = None
         last_seconds = 0.0
@@ -401,7 +438,9 @@ class CameraRunner:
                                     keep_fps=BUFFER_FPS, idle=lambda: not self.stats['detecting'] and not self.watched())
                 reader.start()
             done, busy, opened = 0, 0.0, time.time()
-            for frame, seconds in (self._live_frames(reader, fps) if reader else self._file_frames(capture, fps, bool(engines or fire_engines), self.camera['source'].every_frame)):
+            self._last_tick = None
+            steady = ANALYSE_ONCE_FPS if once and not self.analysed_once and not self.camera['source'].every_frame else None
+            for frame, seconds in (self._live_frames(reader, fps) if reader else self._file_frames(capture, fps, bool(engines or fire_engines), self.camera['source'].every_frame, steady)):
                 tick = time.time()
                 last_seconds = seconds
                 self.file_pos = seconds
@@ -409,12 +448,24 @@ class CameraRunner:
                 done += 1
                 busy += time.time() - tick
                 self._time_frame((time.time() - tick) * 1000)
+                if self._last_tick is not None and tick > self._last_tick:
+                    # frames really analysed a second, smoothed: what a camera gets, waits and caps included
+                    rate = 1.0 / (tick - self._last_tick)
+                    self.stats['analysedFps'] = round(self.stats.get('analysedFps', rate) * 0.8 + rate * 0.2, 2)
+                self._last_tick = tick
+                # (a one-time pass of a sample video is not held back: it already keeps to ANALYSE_ONCE_FPS of video time)
+                cap = config.max_fps() if (engines or fire_engines) and not steady else 0.0
+                if cap > 0:
+                    # held to `cap` analysed frames a second (no GPU): the time left over goes to the other cameras
+                    self.stop_flag.wait(max(0.0, 1.0 / cap - (time.time() - tick)))
                 self.stats.update(fps=round(done / max(busy, 1e-6), 1), people=sum(1 for r in rows if kind_of(r[0]) == 'person'),
                                   vehicles=sum(1 for r in rows if kind_of(r[0]) == 'vehicle'),
                                   hazards=sum(1 for f in fires if f[3] == 'counted'), frames=self.stats['frames'] + 1,
                                   **({} if reader else dict(position=round(seconds, 1))))     # a video file: seconds into the file
                 if reader:      # how fast the stream itself delivers, to tell a slow stream from a slow detector
                     self.stats['stream_fps'] = round(reader.count / max(time.time() - opened, 1e-6), 1)
+            if once and not self.analysed_once and (engines or fire_engines) and done and not self.stop_flag.is_set():
+                _mark_analysed(self.camera['id'], once)          # played to the end with detection: its alerts are raised
         finally:
             self.loop_offset += last_seconds + 1.0 / fps
             if reader:
@@ -425,12 +476,30 @@ class CameraRunner:
                 tracker.close()
 
     # ── frame sources ───────────────────────────────────────────────────────────────────────────────────────────
-    def _file_frames(self, capture, fps, detecting, every_frame=False):
+    def _file_frames(self, capture, fps, detecting, every_frame=False, steady=None):
         """A video file plays in real time, like a camera that is always on; frames are skipped when the detector
         falls behind. With `every_frame` nothing is skipped: each frame is analysed in order, so the video plays slower
-        than real time when the detector cannot keep up (and never faster than real time). Times stay the video's own
-        either way. The caller starts it again when the file ends, with fresh tracking."""
+        than real time when the detector cannot keep up (and never faster than real time). With `steady` (frames a second)
+        every frame at that rate of video time is analysed, none skipped for being late, so a pass that is done only once
+        misses nothing; it too plays slower than real time when the machine is busy, and never faster. Times stay the
+        video's own either way. The caller starts it again when the file ends, with fresh tracking."""
         started, number, skipped, total = time.time(), 0, False, None
+        if steady:
+            step = max(1, round(fps / steady))
+            while not self.stop_flag.is_set():
+                for _ in range(step - 1):
+                    if not capture.grab():
+                        return
+                ok, frame = capture.read()
+                if not ok:
+                    return
+                number += step
+                yield frame, (number - 1) / fps
+                late = time.time() - (started + number / fps)
+                if late > 0:
+                    started += late                                      # behind: carry on from here, never rush to catch up
+                self.stop_flag.wait(max(0.0, started + number / fps - time.time()))
+            return
         while not self.stop_flag.is_set():
             if not detecting and not self.watched():
                 # A camera with no rule and nobody watching: the video's clock runs on without reading the file at all,
@@ -499,12 +568,23 @@ class CameraRunner:
         self.stats['stageMs'] = {name: round(old.get(name, 0.0) * (1 - weight) + laps.get(name, 0.0) * weight, 1) for name in set(old) | set(laps)}
         self.stats['frameMs'] = round(self.stats.get('frameMs', total_ms) * (1 - weight) + total_ms * weight, 1)
 
+    def _once_signature(self):
+        """What an uploaded video is analysed with (the video, zones and rules), when it is to be analysed only once; else None."""
+        source = self.camera['source']
+        if source.live or getattr(self, 'external', False) or not config.analyse_uploads_once():
+            return None
+        rules = [{k: v for k, v in r.items() if k not in ('updatedAt', 'updatedBy', 'name')} for r in self.rules]
+        return hashlib.sha1(json.dumps([source.kind, source.upload_id, source.url, self.camera['zones'], rules],
+                                       sort_keys=True, default=str).encode()).hexdigest()
+
     def rule_report(self):
         """Each rule on this camera and whether it is running now, and if not, why."""
         built = {r.get('id') for _, r in getattr(self, '_engines', [])} | {r.get('id') for _, r in ((self.fire_cache or (None, []))[1])}
         now, out = datetime.now(), []
         for rule in self.rules:
-            if rule.get('id') not in built:
+            if getattr(self, 'analysed_once', False) and self.state == 'running':
+                why = 'analysed once: the sample video plays on without detection (change its rules or zones to analyse again)'
+            elif rule.get('id') not in built:
                 why = 'not running: nothing to watch (its zone is missing or the wrong shape)' if self.state == 'running' else f'not running: camera {self.state}'
             elif not schedule_active(rule.get('schedule', 'always'), now):
                 why = f"paused: outside its schedule ({rule.get('schedule')})"
@@ -517,6 +597,8 @@ class CameraRunner:
 
     def _process(self, frame, seconds, engines, tracker, detector, region, width, height, fire_engines=(), fire_detector=None):
         self.full, self.full_at = frame, time.time()
+        if getattr(self, 'moments', None) is not None:
+            self.moments.append((seconds, cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])[1].tobytes()))
         rows, flagged, inside, waiting, labels = [], set(), set(), set(), {}
         laps = self.laps = {}          # milliseconds spent in each stage of this frame, for the console's status report
 
@@ -528,6 +610,10 @@ class CameraRunner:
             began = time.perf_counter()
             found = detector.detect(crop, detect_size(region), self.detect_classes, conf=getattr(self, 'detect_floor', PERSON_TRACK_FLOOR))
             lap('detector', began)
+            if tracker is None and any(e.kind in PEOPLE_BY_PLACE and 'person' in engine_needs(e) for e, _ in engines):
+                # No tracker needed: this frame's person boxes, numbered per frame, are enough for rules that ask where people are.
+                people = found[(found[:, 5] == PERSON_CLASS) & (found[:, 4] >= crowdcount.PERSON_FLOOR)]
+                rows = [(i + 1, float(p[0]) + x1, float(p[1]) + y1, float(p[2]) + x1, float(p[3]) + y1, float(p[4])) for i, p in enumerate(people)]
             if tracker is not None:
                 began = time.perf_counter()
                 tracks = tracker.update(crop, found[found[:, 5] == PERSON_CLASS])
@@ -557,7 +643,7 @@ class CameraRunner:
                 # A phone is tiny in a wide view: look again, enlarged, at each person who is small in the picture.
                 people = [r[1:5] for r in rows if r[0] < VEHICLE_ID_OFFSET]
                 if people:
-                    seen = zoom.zoom_phones(detector, frame, people)
+                    seen = zoom.zoom_phones(detector, frame, people, limit=config.zoom_people())
                     phones = zoom.merge(phones, seen[seen[:, 4] >= PHONE_FLOOR])
                 rows += [(PHONE_ID_OFFSET + i, float(p[0]), float(p[1]), float(p[2]), float(p[3]), float(p[4])) for i, p in enumerate(phones)]
                 self._phone_cues(frame, rows, engines)
@@ -581,6 +667,13 @@ class CameraRunner:
                             if tuple(round(v) for v in b[:4]) not in known:
                                 known.add(tuple(round(v) for v in b[:4]))
                                 rows.append((len(rows) + 1, *b[:5]))
+            for engine, _ in engines:
+                if engine.kind == 'spill':
+                    # the spill rule looks at the picture itself, inside its drawn areas, leaving out where the detector found
+                    # people and vehicles (its raw boxes: a spill-only camera runs no people tracker)
+                    engine.frame = frame
+                    engine.occupied = [(float(b[0]) + x1, float(b[1]) + y1, float(b[2]) + x1, float(b[3]) + y1) for b in found
+                                       if (int(b[5]) == PERSON_CLASS or int(b[5]) in VEHICLE_CLASSES) and b[4] >= 0.3]
             now = datetime.now()
             began = time.perf_counter()
             for engine, rule in engines:
@@ -733,7 +826,13 @@ class CameraRunner:
             _, x1, y1, x2, y2, _ = row
         event_id = f'EV-{uuid.uuid4().hex[:8]}'
         config.SNAPSHOTS.mkdir(parents=True, exist_ok=True)
-        cv2.imwrite(str(config.SNAPSHOTS / f'{event_id}.jpg'), frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
+        moments = getattr(self, 'moments', None)
+        if 'contact_seconds' in event and moments:
+            # the picture of the moment of contact (collision, near miss), judged a few seconds later
+            _, data = min(moments, key=lambda m: abs(m[0] - event['contact_seconds']))
+            config.SNAPSHOTS.joinpath(f'{event_id}.jpg').write_bytes(data)
+        else:
+            cv2.imwrite(str(config.SNAPSHOTS / f'{event_id}.jpg'), frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
         self.stats['alerts'] += 1
         clip = self._clip(event_id)
         subject = kind_of(event['id']) if event['id'] else engine.subject

@@ -93,7 +93,10 @@ export type Condition =
   | 'running' // a person running
   | 'abandoned' // an object left behind
   | 'phone' // a phone in use
-  | 'down'; // a person fell and stays down
+  | 'down' // a person fell and stays down
+  | 'collision' // two objects collide (vehicles, and a person struck by one)
+  | 'nearmiss' // a vehicle passes another vehicle or a person very close and fast, without a crash
+  | 'spill'; // liquid spilled on the ground inside a drawn area
 
 export type Ppe = 'helmet' | 'vest' | 'life jacket';
 
@@ -133,6 +136,12 @@ export interface Rule {
   nearHeights?: number;
   /** false: a person beside a parked vehicle counts too (default true: only a moving vehicle). */
   nearMovingOnly?: boolean;
+  /** collision: people struck by a vehicle count too (default true); false counts only vehicles colliding with each other. */
+  collisionPeople?: boolean;
+  /** spill: the smallest spill, in per cent of the drawn area (default 1). */
+  spillArea?: number;
+  /** spill: how much darker than the clean ground a spill is, in per cent (default 20). */
+  spillDarker?: number;
   /** Phone use: how sure the detector must be that the object is a phone (0 to 1). Look-alikes such as binoculars and radios score low. */
   phoneConfidence?: number;
   /** Speeding: the limit in km/h, and about how many metres the picture spans where vehicles drive (gives the scale). */

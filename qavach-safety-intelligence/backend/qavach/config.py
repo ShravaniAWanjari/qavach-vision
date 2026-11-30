@@ -63,6 +63,36 @@ def detect_size_limit():
     return DETECT_SIZE if _DETECT_SIZE_SET or not on_cpu() else CPU_DETECT_SIZE
 
 
+# With no GPU every camera is held to this many analysed frames a second, so a camera whose model is cheap (fire and smoke)
+# does not take the CPU from the others; 0 means as fast as it can go, as on a GPU. QAVACH_MAX_FPS sets it either way.
+_MAX_FPS_SET = os.environ.get('QAVACH_MAX_FPS', '').strip()
+CPU_MAX_FPS = 1.0
+# Phone close-ups (zoom.py) look again at the biggest few small people, one detector pass each. With no GPU only this many
+# a frame (the biggest, so the same person is looked at frame after frame). QAVACH_ZOOM_PEOPLE sets it either way.
+_ZOOM_SET = os.environ.get('QAVACH_ZOOM_PEOPLE', '').strip()
+CPU_ZOOM_PEOPLE = 1
+
+
+# DEMO: a camera on an uploaded video (a sample clip playing in a loop) analyses it once, raises its alerts, then plays on
+# without detection, as every loop would raise the same alerts again. It analyses again when its video, zones or rules
+# change. Live cameras are not affected. QAVACH_ANALYSE_ONCE=off analyses every loop, as before.
+_ONCE_SET = os.environ.get('QAVACH_ANALYSE_ONCE', '').strip().lower()
+ANALYSED_FILE = DATA / 'analysed.json'          # camera id -> what it was analysed with (video, zones, rules)
+
+
+def analyse_uploads_once():
+    return _ONCE_SET not in ('0', 'off', 'false', 'no')
+
+
+def max_fps():
+    return float(_MAX_FPS_SET) if _MAX_FPS_SET else CPU_MAX_FPS if on_cpu() else 0.0
+
+
+def zoom_people():
+    """How many people get a phone close-up a frame, or None for the usual number."""
+    return int(_ZOOM_SET) if _ZOOM_SET else CPU_ZOOM_PEOPLE if on_cpu() else None
+
+
 def tiles_per_frame():
     return int(_TILES_SET) if _TILES_SET else CPU_TILES_PER_FRAME if on_cpu() else 0
 # The live preview is downscaled to this width before it is JPEG-encoded.
