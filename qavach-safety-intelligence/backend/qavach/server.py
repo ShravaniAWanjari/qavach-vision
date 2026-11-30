@@ -229,6 +229,18 @@ async def sync(request: Request):
     return dict(ok=True, problems=problems)
 
 
+@app.post('/api/reanalyse')
+async def reanalyse(request: Request):
+    """DEMO: sample-video cameras analyse their video once; this runs that pass again (the cameras listed, or all), so their
+    alerts are raised afresh. The console's qavach.reanalyse() calls it."""
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    plan = await asyncio.to_thread(registry.reanalyse, body.get('cameras'))
+    return dict(ok=True, cameras=[p['camera'] for p in plan], plan=plan)
+
+
 # ── live: events, status, preview ────────────────────────────────────────────────────────────────────────────────────
 @app.get('/api/events')
 def events(since: int = 0):

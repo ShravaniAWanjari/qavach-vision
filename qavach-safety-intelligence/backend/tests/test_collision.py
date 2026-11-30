@@ -161,7 +161,25 @@ def test_a_person_stepping_away_after_a_vehicle_passes_close_is_not_a_crash():
 def test_the_near_miss_rule_alerts_on_the_pass_and_not_on_the_crash():
     near = build_engine(dict(condition='nearmiss', zoneIds=[]), [], W, H)
     assert near.kind == 'nearmiss' and near.near_miss
-    passing = drive_into(target_x=900, start_x=300, speed_px=60, stop_on_contact=False, n=40)   # judged about 4 s after the pass
+    # two vehicles passing close, both moving (judged about 4 s after the pass)
+    passing = [[box(V + 1, 1100 - 40 * k, 480, 200, 120), box(V + 2, 200 + 50 * k, 500, 200, 120)] for k in range(40)]
     crash = drive_into(target_x=900, start_x=300, speed_px=60)
     assert len(run(CollisionRule([FULL], rule(), near_miss=True), passing)) == 1
     assert run(CollisionRule([FULL], rule(), near_miss=True), crash) == []
+
+
+def test_driving_past_a_parked_vehicle_is_not_a_near_miss():
+    # the mover passes right beside a parked truck on the same ground and drives on: a crash it is not, nor a near miss
+    frames = [[box(V + 1, 900, 500, 200, 120), box(V + 2, 300 + 60 * k, 500, 200, 120)] for k in range(40)]
+    assert run(CollisionRule([FULL], rule(), near_miss=True), frames) == []
+
+
+def test_two_vehicles_passing_close_both_moving_is_a_near_miss():
+    frames = [[box(V + 1, 1100 - 40 * k, 480, 200, 120), box(V + 2, 200 + 50 * k, 500, 200, 120)] for k in range(40)]
+    assert len(run(CollisionRule([FULL], rule(), near_miss=True), frames)) == 1
+
+
+def test_a_small_worker_far_behind_a_big_forklift_is_not_beside_it():
+    # in the picture the worker's box touches the forklift's, but their feet are far apart for the worker's size: far behind
+    frames = [[person(1, 640, 380, h=60, w=24), box(V + 2, 300 + 40 * k, 520, 300, 220)] for k in range(40)]
+    assert run(CollisionRule([FULL], rule(), near_miss=True), frames) == []

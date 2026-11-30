@@ -654,7 +654,7 @@ export const CONDITION_DEFAULTS: Partial<Record<Condition, Partial<Rule>>> = {
   phone: { subject: 'any', durationSec: 2, minConfidence: 0.3, minFrames: 2, phoneConfidence: 0.35 },
   down: { subject: 'person', durationSec: 5, minConfidence: 0.3, minFrames: 3, repeatSec: 60 },
   collision: { subject: 'vehicle', durationSec: 0, minConfidence: 0.3, minFrames: 1, repeatSec: 30, collisionPeople: true },
-  nearmiss: { subject: 'vehicle', durationSec: 0, minConfidence: 0.3, minFrames: 1, repeatSec: 30, collisionPeople: true },
+  nearmiss: { subject: 'vehicle', durationSec: 0, minConfidence: 0.4, minFrames: 1, repeatSec: 30, collisionPeople: true },
   spill: { subject: 'any', durationSec: 10, minConfidence: 0, minFrames: 3, repeatSec: 300, spillArea: 1, spillDarker: 20 },
 };
 const NO_ZONE_HINT: Partial<Record<Condition, string>> = {

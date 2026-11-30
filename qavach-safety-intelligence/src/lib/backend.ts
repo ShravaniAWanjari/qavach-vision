@@ -167,6 +167,9 @@ export const backend = {
   sync: (cameras: Camera[], rules: Rule[]) =>
     request<{ ok: boolean; problems: string[] }>('/api/sync', json('POST', { replace: !import.meta.env.DEV, cameras: cameras.filter((c) => c.source).map((c) => ({ id: c.id, ...cameraBody(c) })), rules: rules.map(ruleBody) })),
   poll: (since: number) => request<PollResult>(`/api/events?since=${since}`),
+  /** DEMO: run the one-time pass of these sample-video cameras again (all when none are given), so their alerts are raised afresh. */
+  reanalyse: (cameras?: string[]) =>
+    request<{ ok: boolean; cameras: string[]; plan?: { camera: string; startsIn: number; takes: number }[] }>('/api/reanalyse', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cameras ? { cameras } : {}) }),
 };
 
 /** Set by the bridge while the service answers; store actions only push changes when it is up. */

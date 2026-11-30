@@ -73,15 +73,28 @@ _ZOOM_SET = os.environ.get('QAVACH_ZOOM_PEOPLE', '').strip()
 CPU_ZOOM_PEOPLE = 1
 
 
-# DEMO: a camera on an uploaded video (a sample clip playing in a loop) analyses it once, raises its alerts, then plays on
-# without detection, as every loop would raise the same alerts again. It analyses again when its video, zones or rules
-# change. Live cameras are not affected. QAVACH_ANALYSE_ONCE=off analyses every loop, as before.
+# DEMO: a camera on an uploaded video (a sample clip playing in a loop) analyses it in one pass, raises its alerts, then plays on
+# without detection, as every loop would raise the same alerts again; the pass runs again every analyse_every() seconds, and
+# when its video, zones or rules change. Live cameras are not affected. QAVACH_ANALYSE_ONCE=off analyses every loop, as before.
 _ONCE_SET = os.environ.get('QAVACH_ANALYSE_ONCE', '').strip().lower()
 ANALYSED_FILE = DATA / 'analysed.json'          # camera id -> what it was analysed with (video, zones, rules)
 
 
 def analyse_uploads_once():
     return _ONCE_SET not in ('0', 'off', 'false', 'no')
+
+
+# DEMO: and analyses it again this often (seconds), so the demo keeps raising fresh alerts at a small share of the compute
+# of analysing every loop. 0 analyses it only once. QAVACH_ANALYSE_EVERY sets it.
+_EVERY_SET = os.environ.get('QAVACH_ANALYSE_EVERY', '').strip()
+ANALYSE_EVERY_DEFAULT = 3600            # an hour
+
+
+def analyse_every():
+    try:
+        return max(0.0, float(_EVERY_SET)) if _EVERY_SET else float(ANALYSE_EVERY_DEFAULT)
+    except ValueError:
+        return float(ANALYSE_EVERY_DEFAULT)
 
 
 def max_fps():

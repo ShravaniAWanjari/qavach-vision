@@ -43,6 +43,9 @@ BUFFER_FPS = PREVIEW_ONLY_FPS   # frames a second kept in the live buffer: above
 WATCH_SECONDS = 5.0
 CLIP_FPS = 3                 # pictures a second kept for an alert clip of a live camera (24 kept: the last 8 seconds)
 GROUP_ALERTS = ('dwells',)         # rules whose tracks going over the limit together make one alert boxing all of them
+ANALYSE_VERSION = 2                # DEMO: part of what a pass was made with; raise it when a pass records something new, and
+                                   # every sample camera analyses its video again after the next deploy (marks from version 1
+                                   # kept no alerts, so cameras skipped their pass and showed nothing)
 ANALYSE_ONCE_FPS = 5               # DEMO: a sample video analysed only once is stepped through at this many frames a second
 MOMENT_FRAMES = 64                 # frames kept for the picture of a collision or near miss (about 6 s at 10 a second)
 CLIP_WIDTH = 640             # their width when nobody is watching (a watched camera reuses the live picture)
@@ -261,16 +264,45 @@ def _analysed():
     return {k: (v if isinstance(v, dict) else dict(sig=v, events=[])) for k, v in done.items()}
 
 
-def _mark_analysed(cam_id, signature, events=()):
+def _mark_analysed(cam_id, signature, events=(), took=None):
     with _analysed_lock:
         done = _analysed()
-        done[cam_id] = dict(sig=signature, events=list(events))
+        # `at`: when the pass finished; `took`: how long it took (seconds), to schedule the next re-run (registry.reanalyse)
+        done[cam_id] = dict(sig=signature, events=list(events), at=time.time(), took=took)
         config.ANALYSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         config.ANALYSED_FILE.write_text(json.dumps(done))
 
 
 # The (camera, set-up) pairs whose saved alerts this service has already published since it started: published once.
 _replayed = set()
+
+
+def _between_passes(saved, signature, every, now):
+    """(between passes, when the next pass is due or None): a camera is between passes when its video was analysed with
+    this very set-up and, when passes repeat every `every` seconds, the last one finished less than that ago."""
+    if not saved or saved.get('sig') != signature:
+        return False, None
+    if not every:
+        return True, None
+    due = saved.get('at', 0) + every
+    return (now < due), (due if now < due else None)
+
+
+def _minutes(seconds):
+    m = round(seconds / 60)
+    return f'{int(seconds)} seconds' if seconds < 90 else f'{m} minutes'
+
+
+def clear_analysed(cam_ids=None):
+    """Forget that these cameras' videos were analysed (all of them when None), so each runs its pass again."""
+    with _analysed_lock:
+        done = _analysed()
+        for cam_id in (list(done) if cam_ids is None else cam_ids):
+            done.pop(cam_id, None)
+        config.ANALYSED_FILE.parent.mkdir(parents=True, exist_ok=True)
+        config.ANALYSED_FILE.write_text(json.dumps(done))
+    for key in [k for k in _replayed if cam_ids is None or k[0] in cam_ids]:
+        _replayed.discard(key)
 
 
 def _zones_box(engine, shape):
@@ -431,8 +463,9 @@ class CameraRunner:
         # DEMO: an uploaded video analysed once already with this very set-up plays on without detection (config).
         once = self._once_signature()
         saved = _analysed().get(self.camera['id']) if once else None
-        self.analysed_once = bool(saved) and saved['sig'] == once
+        self.analysed_once, self.next_pass = _between_passes(saved, once, config.analyse_every(), time.time())
         self._once_events = [] if once and not self.analysed_once else None     # the alerts of the one pass, to keep
+        pass_began = time.time()
         if self.analysed_once:
             engines, fire_engines = [], []
             if (self.camera['id'], once) not in _replayed:
@@ -443,6 +476,8 @@ class CameraRunner:
                     self.emit(dict(event))
         self._engines = engines
         self.stats['analysedOnce'] = self.analysed_once
+        self.stats['nextPass'] = round(self.next_pass) if self.next_pass else None          # when the next pass is due (epoch s)
+        self.stats['passEvery'] = config.analyse_every() if once else None
         tracker = detector = region = fire_detector = None
         reader = None
         last_seconds = 0.0
@@ -491,7 +526,7 @@ class CameraRunner:
                 if reader:      # how fast the stream itself delivers, to tell a slow stream from a slow detector
                     self.stats['stream_fps'] = round(reader.count / max(time.time() - opened, 1e-6), 1)
             if once and not self.analysed_once and (engines or fire_engines) and done and not self.stop_flag.is_set():
-                _mark_analysed(self.camera['id'], once, self._once_events)   # played to the end with detection: its alerts are kept
+                _mark_analysed(self.camera['id'], once, self._once_events, round(time.time() - pass_began, 1))   # its alerts are kept
                 _replayed.add((self.camera['id'], once))
         finally:
             self.loop_offset += last_seconds + 1.0 / fps
@@ -609,7 +644,7 @@ class CameraRunner:
         if source.live or getattr(self, 'external', False) or not config.analyse_uploads_once():
             return None
         rules = [{k: v for k, v in r.items() if k not in ('updatedAt', 'updatedBy', 'name')} for r in self.rules]
-        return hashlib.sha1(json.dumps([source.kind, source.upload_id, source.url, self.camera['zones'], rules],
+        return hashlib.sha1(json.dumps([ANALYSE_VERSION, source.kind, source.upload_id, source.url, self.camera['zones'], rules],
                                        sort_keys=True, default=str).encode()).hexdigest()
 
     def rule_report(self):
@@ -618,7 +653,10 @@ class CameraRunner:
         now, out = datetime.now(), []
         for rule in self.rules:
             if getattr(self, 'analysed_once', False) and self.state == 'running':
-                why = 'analysed once: the sample video plays on without detection (change its rules or zones to analyse again)'
+                due = getattr(self, 'next_pass', None)
+                why = (f'between passes: its sample video is analysed every {_minutes(config.analyse_every())}, next in about '
+                       f'{_minutes(max(0, due - time.time()))} (qavach.reanalyse() runs it now)' if due else
+                       'analysed once: the sample video plays on without detection (change its rules or zones to analyse again)')
             elif rule.get('id') not in built:
                 why = 'not running: nothing to watch (its zone is missing or the wrong shape)' if self.state == 'running' else f'not running: camera {self.state}'
             elif not schedule_active(rule.get('schedule', 'always'), now):

@@ -4,7 +4,8 @@
 //   · every minute: one line of totals, a table of cameras and the rules that are not running
 //   · at once, between reports: a camera that stops, fails or starts again, and a camera that turns slow
 //   · in the console: qavach.status() prints the report now, qavach.stages() the time each stage takes per camera,
-//     qavach.quiet() / qavach.verbose() turn the report off and on (remembered in this browser)
+//     qavach.quiet() / qavach.verbose() turn the report off and on (remembered in this browser), qavach.reanalyse() runs
+//     the one-time pass of this console's sample-video cameras again (DEMO), so their alerts are raised afresh
 //
 // Only this console's own cameras and rules are reported. The detection service may also run cameras and rules kept
 // elsewhere (the Sentinel database); those are left out here, as the console leaves out their alerts.
@@ -37,8 +38,11 @@ type Status = CameraStatus & {
   stageMs?: Record<string, number>;
   ruleStatus?: RuleStatus[];
   position?: number;
-  /** DEMO: its sample video was analysed once and now plays on without detection. */
+  /** DEMO: its sample video was analysed and now plays on without detection until its next pass. */
   analysedOnce?: boolean;
+  /** DEMO: when the next pass of its sample video is due (epoch seconds), and how often passes run (seconds; 0 = only once). */
+  nextPass?: number | null;
+  passEvery?: number | null;
 };
 
 let started = false;
@@ -74,15 +78,20 @@ function report(statuses: Record<string, Status>) {
   const all = ids.map((id) => statuses[id]);
   const rules = all.flatMap((s) => s.ruleStatus ?? []);
   const rulesOn = rules.filter((r) => r.status.startsWith('running')).length;
+  const done = (r: RuleStatus) => r.status.startsWith('analysed once') || r.status.startsWith('between passes');
+  const rulesDone = rules.filter(done).length;
+  const every = Math.max(0, ...all.map((s) => s.passEvery ?? 0));
   const once = ids.filter((id) => statuses[id].analysedOnce);
   const slowIds = ids.filter((id) => slow(statuses[id]));
   const down = ids.filter((id) => !running(statuses[id]));
   const noSource = cameraStore.get().filter((c) => !c.source).length;
   console.info(
     `${TAG} %c${ids.length} of our cameras on the detection service${device ? ` (models on ${device === 'cpu' ? `the CPU, no GPU${runtime === 'openvino' ? ', with OpenVINO' : ', with PyTorch'}` : device})` : ''}: ${ids.length - down.length} running${down.length ? `, ${down.length} not` : ''}` +
-      ` · ${rulesOn} of ${rules.length} rules running` +
+      ` · ${rulesOn} of ${rules.length} rules running${rulesDone ? `, ${rulesDone} between passes of their sample video` : ''}` +
       (maxFps > 0 ? ` · each camera held to ${maxFps} frame${maxFps === 1 ? '' : 's'} a second` : '') +
-      (once.length ? ` · ${once.length} sample video${once.length === 1 ? '' : 's'} analysed once, now playing without detection` : '') +
+      (once.length
+        ? ` · ${once.length} sample video${once.length === 1 ? '' : 's'} playing without detection between passes (${every ? `analysed every ${Math.round(every / 60)} min` : 'analysed once'}; qavach.reanalyse() runs them now)`
+        : '') +
       (slowIds.length ? ` · ${slowIds.length} slow (under ${maxFps > 0 ? Math.min(SLOW_FPS, maxFps) : SLOW_FPS} frames a second)` : '') +
       (noSource ? ` · ${noSource} cameras on the console have no video and are not analysed` : ''),
     STYLE,
@@ -98,7 +107,7 @@ function report(statuses: Record<string, Status>) {
             location: nameOf(id),
             state: s.state + (s.error ? `: ${s.error}` : ''),
             'rules running': rulesLine(s),
-            'frames/s analysed': !running(s) ? '' : s.detecting ? Math.round(rate(s) * 10) / 10 : s.analysedOnce ? 'analysed once' : 'preview only',
+            'frames/s analysed': !running(s) ? '' : s.detecting ? Math.round(rate(s) * 10) / 10 : s.analysedOnce ? (s.nextPass ? `next pass in ${Math.max(0, Math.round((s.nextPass * 1000 - Date.now()) / 60000))} min` : 'analysed once') : 'preview only',
             'frames/s from camera': s.stream_fps || s.source_fps || '',
             'ms per frame': running(s) && s.frameMs ? Math.round(s.frameMs) : '',
             'slowest stage': running(s) ? slowest(s) : '',
@@ -110,12 +119,12 @@ function report(statuses: Record<string, Status>) {
       }),
     ),
   );
-  const off = ids.flatMap((id) => (statuses[id].ruleStatus ?? []).filter((r) => !r.status.startsWith('running') && !r.status.startsWith('analysed once')).map((r) => ({ camera: id, rule: `${r.id} ${r.name}`, why: r.status })));
+  const off = ids.flatMap((id) => (statuses[id].ruleStatus ?? []).filter((r) => !r.status.startsWith('running') && !done(r)).map((r) => ({ camera: id, rule: `${r.id} ${r.name}`, why: r.status })));
   if (off.length) {
     console.info(`${TAG} %c${off.length} rule${off.length === 1 ? '' : 's'} not running:`, WARN, 'font-weight:normal');
     console.table(off);
   }
-  console.info(`${TAG} %cqavach.status() prints this now · qavach.stages() shows the time per stage · qavach.quiet() turns it off`, STYLE, 'font-weight:normal');
+  console.info(`${TAG} %cqavach.status() prints this now · qavach.stages() shows the time per stage · qavach.reanalyse() analyses the sample videos again · qavach.quiet() turns it off`, STYLE, 'font-weight:normal');
 }
 
 function stages(statuses: Record<string, Status>) {
@@ -190,6 +199,23 @@ async function poll(force = false) {
   }
 }
 
+/** DEMO: this console's own sample-video cameras analyse their video again. The service staggers them so the alerts come one by
+ *  one, fastest first, with the slow passes running alongside from the start; the schedule is printed. */
+async function reanalyse() {
+  const mine = cameraStore.get().filter((c) => c.source?.kind === 'upload').map((c) => c.id);
+  try {
+    const r = await backend.reanalyse(mine);
+    const plan = r.plan ?? r.cameras.map((camera) => ({ camera, startsIn: 0, takes: 0 }));
+    const total = Math.max(0, ...plan.map((p) => p.startsIn + p.takes));
+    console.info(`${TAG} %c${plan.length} sample video${plan.length === 1 ? '' : 's'} analysing again, fastest first; all done in about ${Math.round(total)} s`, STYLE, 'font-weight:normal');
+    console.table(
+      Object.fromEntries(plan.map((p) => [p.camera, { location: nameOf(p.camera), 'starts in (s)': p.startsIn, 'takes about (s)': p.takes, 'done at about (s)': Math.round(p.startsIn + p.takes) }])),
+    );
+  } catch (e) {
+    console.warn(`${TAG} %ccould not ask the detection service: ${(e as Error).message}`, WARN, 'font-weight:normal');
+  }
+}
+
 /** Start the reports once per window. */
 export function startDiagnostics() {
   if (started || typeof window === 'undefined') return;
@@ -200,6 +226,8 @@ export function startDiagnostics() {
       const s = await poll();
       if (s) stages(s);
     },
+    reanalyse,
+    reanalyze: reanalyse,
     quiet: () => {
       try {
         localStorage.setItem(OFF_KEY, 'off');

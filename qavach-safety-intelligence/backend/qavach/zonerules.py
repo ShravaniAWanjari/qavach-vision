@@ -119,7 +119,9 @@ def settings_for(data):
             raise ValueError('A distance must be more than 0')
     elif kind in ('collision', 'nearmiss'):
         fields['dwell_seconds'] = _num(data, 'durationSec', 0.0)           # a collision is a moment: no waiting
-        fields['min_confidence'] = _num(data, 'minConfidence', 0.3)
+        # a near miss has no crash to confirm it, so it asks more of the detector (a ghost box scores about 0.3; a forklift
+        # partly hidden behind another about 0.5)
+        fields['min_confidence'] = _num(data, 'minConfidence', 0.4 if kind == 'nearmiss' else 0.3)
         fields['min_frames'] = _num(data, 'minFrames', 1)
         fields['repeat_seconds'] = _num(data, 'repeatSec', 30.0)
     elif kind == 'spill':

@@ -611,8 +611,11 @@ COLLIDE_IMPACT = 0.25           # the striker still moved this many of its width
 COLLIDE_KNOCKED = 0.5           # a struck object that stood still and is then shoved this many of its widths away, or a
 COLLIDE_FELL = 0.6              # struck person whose box drops to this share of its height (down), is a crash even if the
                                 # striker drives on (a hit-and-run)
-NEAR_MISS_GROUND = 0.6          # the near-miss rule: passing close at slightly different depths is what a near miss is, so the
-                                # same-ground test is looser, and a fast pass within COLLIDE_NEAR widths counts without touching
+NEAR_MISS_GROUND = 0.7          # the near-miss rule: passing close at slightly different depths is what a near miss is, so the
+                                # same-ground test allows this many heights of the SMALLER of the two (a big forklift in front
+                                # must not pair with a small worker or truck far behind it); a fast pass within COLLIDE_NEAR
+                                # widths counts without touching, and between two vehicles both must be moving (driving past
+                                # a parked vehicle, or a stack of crates the detector calls one, is not a near miss)
 COLLIDE_MIN_PX = 24             # objects narrower than this (far off) are too small to judge a collision on
 COLLIDE_MERGED = 0.7            # one box covering this much of each of two vehicles about to touch: the detector merged them
 COLLIDE_SETTLE = 1.0            # after contact, wait this long, then watch this long again (COLLIDE_SETTLE) whether the
@@ -678,16 +681,23 @@ class CollisionRule(_SustainedRule):
         self._last_frame = None             # when the previous frame came: the time between frames sets how far ahead to look
 
     @staticmethod
-    def _options(box, kind, frame, reach):
-        """The boxes in `frame` (seconds, items) of the same kind and about the same size within reach of `box`: [(distance, box)]."""
+    def _options(box, kind, frame, reach, rivals=()):
+        """The boxes in `frame` (seconds, items) of the same kind and about the same size within reach of `box`: [(distance, box)].
+        A box that one of `rivals` (the other objects there now) is nearer to is theirs, not this one's: a one-frame ghost box
+        must not take over where a vehicle that is still there was a moment ago, and look as if it moved fast."""
+        def dist(p, q):
+            return math.hypot((p[0] + p[2] - q[0] - q[2]) / 2, (p[1] + p[3] - q[1] - q[3]) / 2)
         w = max(1.0, box[2] - box[0])
         out = []
         for _, k, q in frame[1]:
             if k != kind or not 0.6 <= (q[2] - q[0]) / w <= 1.6:
                 continue
-            d = math.hypot((box[0] + box[2] - q[0] - q[2]) / 2, (box[1] + box[3] - q[1] - q[3]) / 2)
-            if d <= reach * w + 4:
-                out.append((d, q))
+            d = dist(box, q)
+            if d > reach * w + 4:
+                continue
+            if any(r is not box and 0.6 <= (r[2] - r[0]) / max(1.0, q[2] - q[0]) <= 1.6 and dist(r, q) < d for r in rivals):
+                continue
+            out.append((d, q))
         return out
 
     @classmethod
@@ -696,24 +706,26 @@ class CollisionRule(_SustainedRule):
         return min(cls._options(box, kind, frame, reach), default=None, key=lambda o: o[0])
 
     @classmethod
-    def _match_pair(cls, a, ka, b, kb, frame, reach):
+    def _match_pair(cls, a, ka, b, kb, frame, reach, now=()):
         """Where `a` and `b` were in `frame`: two different boxes, the pairing that moved them least (at a low frame rate the
         nearest box to a moving vehicle may be the one it is about to hit), or (None, None)."""
         best = (None, None)
-        for oa in cls._options(a, ka, frame, reach):
-            for ob in cls._options(b, kb, frame, reach):
+        rivals_a = [q for k, q in now if k == ka and q is not a]
+        rivals_b = [q for k, q in now if k == kb and q is not b]
+        for oa in cls._options(a, ka, frame, reach, rivals_a):
+            for ob in cls._options(b, kb, frame, reach, rivals_b):
                 if oa[1] != ob[1] and (best[0] is None or oa[0] + ob[0] < best[0][0] + best[1][0]):
                     best = (oa, ob)
         return best
 
-    def _impact(self, sbox, sk, obox, ok_, seconds, step):
+    def _impact(self, sbox, sk, obox, ok_, seconds, step, now=()):
         """How fast the striker was moving just before now, in its own widths a second: over the last frame or so (about
         half a second at most). Falls back to a big number when there is no recent frame to tell."""
         late = next((h for h in reversed(self._history) if min(0.3, 0.9 * step) <= seconds - h[0] <= max(0.7, 1.5 * step)), None)
         if late is None:
             return float('inf')
         dt = seconds - late[0]
-        ms, _ = self._match_pair(sbox, sk, obox, ok_, late, max(2.0 * COLLIDE_WINDOW, 2.0 * dt))
+        ms, _ = self._match_pair(sbox, sk, obox, ok_, late, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), now)
         return float('inf') if ms is None else ms[0] / max(1.0, sbox[2] - sbox[0]) / dt
 
     @staticmethod
@@ -755,6 +767,7 @@ class CollisionRule(_SustainedRule):
         for tid, _, _, _ in items:
             info[tid] = _info()
         contacts = []
+        current = [(k, box) for _, k, box, _ in items]          # what is there now: an earlier box nearer one of these is theirs
         for i in range(len(items)):
             for j in range(i + 1, len(items)):
                 (ta, ka, a, ca), (tb, kb, b, cb) = items[i], items[j]
@@ -766,14 +779,15 @@ class CollisionRule(_SustainedRule):
                 gap = _gap(a, b)
                 if gap > max(COLLIDE_NEAR, 4.0 * step) * narrow:                # a loose first cut; the real one is below
                     continue
-                if abs(a[3] - b[3]) > (NEAR_MISS_GROUND if self.near_miss else COLLIDE_SAME_GROUND) * max(a[3] - a[1], b[3] - b[1]):
+                ground = NEAR_MISS_GROUND * min(a[3] - a[1], b[3] - b[1]) if self.near_miss else COLLIDE_SAME_GROUND * max(a[3] - a[1], b[3] - b[1])
+                if abs(a[3] - b[3]) > ground:
                     continue                                            # one is behind the other, not beside it
                 foot = ((min(a[0], b[0]) + max(a[2], b[2])) / 2, max(a[3], b[3]))
                 zone = _in_zones(self.zones, foot) or _in_zones(self.zones, _foot(*a)) or _in_zones(self.zones, _foot(*b))
                 if zone is None or then is None:
                     continue
                 dt = seconds - then[0]
-                ma, mb = self._match_pair(a, ka, b, kb, then, max(2.0 * COLLIDE_WINDOW, 2.0 * dt))
+                ma, mb = self._match_pair(a, ka, b, kb, then, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), current)
                 if ma is None or mb is None:
                     continue
                 closing = (_gap(ma[1], mb[1]) - gap) / narrow / dt
@@ -783,9 +797,11 @@ class CollisionRule(_SustainedRule):
                     continue
                 if 'person' in (ka, kb) and (speed_b if ka == 'person' else speed_a) < COLLIDE_MOVING:
                     continue                                            # a person walking into a vehicle that stands still
+                if self.near_miss and ka == kb == 'vehicle' and min(speed_a, speed_b) < COLLIDE_MOVING:
+                    continue                                            # passing something parked or static: not a near miss
                 a_struck = speed_a >= speed_b if ka == kb else ka == 'vehicle'     # between a person and a vehicle: the vehicle
                 (sid, sk, sbox), (oid, ok_, obox) = ((ta, ka, a), (tb, kb, b)) if a_struck else ((tb, kb, b), (ta, ka, a))
-                if self._impact(sbox, sk, obox, ok_, seconds, step) < COLLIDE_IMPACT:
+                if self._impact(sbox, sk, obox, ok_, seconds, step, current) < COLLIDE_IMPACT:
                     continue                                            # creeping up to it, as to load or park: not a crash
                 hit = dict(zone=zone, conf=min(ca, cb), gap=round(gap, 1), striker=(sid, sk, sbox), other=oid,
                            other_kind=ok_, other_box=obox, other_still=(speed_b if a_struck else speed_a) < COLLIDE_MOVING,

@@ -17,6 +17,34 @@ class Invalid(ValueError):
     """The page sent something this service cannot use; the message is shown to the user as is."""
 
 
+def stagger(took):
+    """{camera: seconds its pass takes} -> [{camera, startsIn, takes}], quickest first: the passes finish evenly spread between
+    the quickest one's end and the slowest one's, the slowest and quickest starting at once and the rest held back."""
+    order = sorted(took, key=lambda c: took[c])
+    if not order:
+        return []
+    first, last = took[order[0]], took[order[-1]]
+    plan = []
+    for i, cam_id in enumerate(order):
+        finish = first + i * (last - first) / (len(order) - 1) if len(order) > 1 else took[cam_id]
+        plan.append(dict(camera=cam_id, startsIn=round(max(0.0, finish - took[cam_id]), 1), takes=round(took[cam_id], 1)))
+    return plan
+
+
+def _video_seconds(source):
+    """How long an uploaded video plays, in seconds (30 when it cannot be read): a first guess at how long its pass takes."""
+    try:
+        import cv2
+        path = sources.upload_path(source.upload_id)
+        cap = cv2.VideoCapture(str(path)) if path else None
+        seconds = cap.get(cv2.CAP_PROP_FRAME_COUNT) / (cap.get(cv2.CAP_PROP_FPS) or 25.0) if cap else 0
+        if cap:
+            cap.release()
+        return float(seconds) if seconds > 0 else 30.0
+    except Exception:                                   # noqa: BLE001
+        return 30.0
+
+
 def supported(rule):
     """Rules the back-end runs for real: fire and smoke, and the people and vehicle conditions in zonerules.CONDITIONS
     (enters, dwells, outside, crosses, crowd, stopped). The rule editor offers more conditions (PPE); those stay demo-only."""
@@ -215,6 +243,44 @@ class Registry:
             if current:
                 current[1].stop()
             self.runners[cam_id] = (signature, CameraRunner(camera, rules, self.get_detector, self.emit, get_fire_detector=self.get_fire_detector, get_pose_detector=self.get_pose_detector))
+
+    def reanalyse(self, cam_ids=None):
+        """DEMO: run the pass of these cameras' sample videos again (all of them when None), so their alerts come one by one,
+        fastest first: each pass's length is taken from its last run (else its video's length); the slowest start at once and
+        the others later, so that the passes finish evenly spread between the quickest one and the slowest, which run
+        alongside. Returns the plan: [{camera, startsIn, takes}] in the order the passes finish."""
+        from qavach.camera_runner import _analysed
+        with self.lock:
+            for timer in getattr(self, '_reanalyse_timers', []):
+                timer.cancel()                                  # a schedule still pending from an earlier call
+            self._reanalyse_timers = []
+            ids = [c for c in (cam_ids if cam_ids is not None else list(self.cameras))
+                   if c in self.cameras and not self.cameras[c]['source'].live]
+            saved = _analysed()
+            took = {c: (saved.get(c) or {}).get('took') or _video_seconds(self.cameras[c]['source']) for c in ids}
+            plan = stagger(took)
+            for step in plan:
+                cam_id, start = step['camera'], step['startsIn']
+                if start <= 0:
+                    self._rerun(cam_id)
+                else:
+                    timer = threading.Timer(start, self._rerun, args=(cam_id,))
+                    timer.daemon = True
+                    timer.start()
+                    self._reanalyse_timers.append(timer)
+        return plan
+
+    def _rerun(self, cam_id):
+        """Forget that this camera's video was analysed and restart it, so its pass runs now."""
+        from qavach.camera_runner import clear_analysed
+        with self.lock:
+            if cam_id not in self.cameras:
+                return
+            clear_analysed([cam_id])
+            current = self.runners.pop(cam_id, None)
+            if current:
+                current[1].stop()
+            self.reconcile([cam_id])
 
     def runner(self, cam_id):
         with self.lock:
