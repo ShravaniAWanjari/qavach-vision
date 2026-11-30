@@ -237,8 +237,8 @@ async def reanalyse(request: Request):
         body = await request.json()
     except ValueError:
         body = {}
-    plan = await asyncio.to_thread(registry.reanalyse, body.get('cameras'))
-    return dict(ok=True, cameras=[p['camera'] for p in plan], plan=plan)
+    ids = await asyncio.to_thread(registry.reanalyse, body.get('cameras'))
+    return dict(ok=True, cameras=ids)
 
 
 # ── live: events, status, preview ────────────────────────────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@
 //   · at once, between reports: a camera that stops, fails or starts again, and a camera that turns slow
 //   · in the console: qavach.status() prints the report now, qavach.stages() the time each stage takes per camera,
 //     qavach.quiet() / qavach.verbose() turn the report off and on (remembered in this browser), qavach.reanalyse() runs
-//     the one-time pass of this console's sample-video cameras again (DEMO), so their alerts are raised afresh
+//     the pass of this console's sample-video cameras again now (DEMO), so their alerts are raised afresh
 //
 // Only this console's own cameras and rules are reported. The detection service may also run cameras and rules kept
 // elsewhere (the Sentinel database); those are left out here, as the console leaves out their alerts.
@@ -199,18 +199,12 @@ async function poll(force = false) {
   }
 }
 
-/** DEMO: this console's own sample-video cameras analyse their video again. The service staggers them so the alerts come one by
- *  one, fastest first, with the slow passes running alongside from the start; the schedule is printed. */
+/** DEMO: this console's own sample-video cameras analyse their video again now; each fires its alerts as it sees them. */
 async function reanalyse() {
   const mine = cameraStore.get().filter((c) => c.source?.kind === 'upload').map((c) => c.id);
   try {
     const r = await backend.reanalyse(mine);
-    const plan = r.plan ?? r.cameras.map((camera) => ({ camera, startsIn: 0, takes: 0 }));
-    const total = Math.max(0, ...plan.map((p) => p.startsIn + p.takes));
-    console.info(`${TAG} %c${plan.length} sample video${plan.length === 1 ? '' : 's'} analysing again, fastest first; all done in about ${Math.round(total)} s`, STYLE, 'font-weight:normal');
-    console.table(
-      Object.fromEntries(plan.map((p) => [p.camera, { location: nameOf(p.camera), 'starts in (s)': p.startsIn, 'takes about (s)': p.takes, 'done at about (s)': Math.round(p.startsIn + p.takes) }])),
-    );
+    console.info(`${TAG} %c${r.cameras.length} sample video${r.cameras.length === 1 ? '' : 's'} analysing again now (${r.cameras.join(', ')}); alerts fire as each one sees them, and again an hour later`, STYLE, 'font-weight:normal');
   } catch (e) {
     console.warn(`${TAG} %ccould not ask the detection service: ${(e as Error).message}`, WARN, 'font-weight:normal');
   }

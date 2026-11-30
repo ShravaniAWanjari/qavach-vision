@@ -43,7 +43,7 @@ def test_the_alerts_of_the_one_pass_are_kept_and_an_older_file_still_reads(tmp_p
     monkeypatch.setattr(config, 'ANALYSED_FILE', tmp_path / 'analysed.json')
     camera_runner._mark_analysed('CAM-1', 'abc', [dict(id='EV-1', ruleId='R-22', sample=True)])
     entry = camera_runner._analysed()['CAM-1']
-    assert entry.pop('at') > 0 and entry.pop('took') is None                   # when the pass finished; how long (not given)
+    assert entry.pop('at') > 0                                                 # when the pass started
     assert entry == dict(sig='abc', events=[dict(id='EV-1', ruleId='R-22', sample=True)])
     (tmp_path / 'analysed.json').write_text('{"CAM-2": "def"}')                 # saved before alerts were kept
     assert camera_runner._analysed()['CAM-2'] == dict(sig='def', events=[])
@@ -87,13 +87,11 @@ def test_a_pass_runs_again_every_few_minutes_and_only_once_when_set_to_0():
     assert _between_passes(dict(sig='abc', events=[]), 'abc', 300, 1100.0) == (False, None)   # saved before times were kept
 
 
-def test_reanalysing_staggers_passes_so_alerts_come_one_by_one_fastest_first():
-    from qavach.registry import stagger
-    plan = stagger({'SLOW': 34.0, 'A': 10.0, 'B': 10.0, 'C': 12.0, 'D': 20.0})
-    assert [p['camera'] for p in plan][0] in ('A', 'B') and plan[-1]['camera'] == 'SLOW'
-    done = [p['startsIn'] + p['takes'] for p in plan]
-    assert done == sorted(done) and done[0] == 10.0 and done[-1] == 34.0          # finish one after another, fastest first
-    assert plan[-1]['startsIn'] == 0 and plan[0]['startsIn'] == 0                 # the slowest runs alongside from the start
-    gaps = [round(b - a, 1) for a, b in zip(done, done[1:])]
-    assert max(gaps) - min(gaps) < 0.5                                            # evenly spread
-    assert stagger({}) == [] and stagger({'X': 5.0}) == [dict(camera='X', startsIn=0.0, takes=5.0)]
+def test_the_next_pass_is_an_hour_after_the_last_one_started(tmp_path, monkeypatch):
+    from qavach.camera_runner import _between_passes
+    monkeypatch.setattr(config, 'ANALYSED_FILE', tmp_path / 'analysed.json')
+    camera_runner._mark_analysed('CAM-1', 'abc', [], started=1000.0)          # the pass started at 1000 and took a while
+    saved = camera_runner._analysed()['CAM-1']
+    assert saved['at'] == 1000.0
+    assert _between_passes(saved, 'abc', 3600, 4599.0) == (True, 4600.0)       # due exactly an hour after it started
+    assert _between_passes(saved, 'abc', 3600, 4600.0) == (False, None)

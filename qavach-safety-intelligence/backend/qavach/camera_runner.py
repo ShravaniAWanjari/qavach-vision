@@ -264,11 +264,12 @@ def _analysed():
     return {k: (v if isinstance(v, dict) else dict(sig=v, events=[])) for k, v in done.items()}
 
 
-def _mark_analysed(cam_id, signature, events=(), took=None):
+def _mark_analysed(cam_id, signature, events=(), started=None):
     with _analysed_lock:
         done = _analysed()
-        # `at`: when the pass finished; `took`: how long it took (seconds), to schedule the next re-run (registry.reanalyse)
-        done[cam_id] = dict(sig=signature, events=list(events), at=time.time(), took=took)
+        # `at`: when the pass started; the next one starts analyse_every() after it, so each alert fires again that long
+        # after it last fired
+        done[cam_id] = dict(sig=signature, events=list(events), at=started or time.time())
         config.ANALYSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         config.ANALYSED_FILE.write_text(json.dumps(done))
 
@@ -502,6 +503,8 @@ class CameraRunner:
             self._last_tick = None
             steady = ANALYSE_ONCE_FPS if once and not self.analysed_once and not self.camera['source'].every_frame else None
             for frame, seconds in (self._live_frames(reader, fps) if reader else self._file_frames(capture, fps, bool(engines or fire_engines), self.camera['source'].every_frame, steady)):
+                if self.next_pass and time.time() >= self.next_pass:
+                    break                                       # between passes, and the next one is due: start it now
                 tick = time.time()
                 last_seconds = seconds
                 self.file_pos = seconds
@@ -526,7 +529,7 @@ class CameraRunner:
                 if reader:      # how fast the stream itself delivers, to tell a slow stream from a slow detector
                     self.stats['stream_fps'] = round(reader.count / max(time.time() - opened, 1e-6), 1)
             if once and not self.analysed_once and (engines or fire_engines) and done and not self.stop_flag.is_set():
-                _mark_analysed(self.camera['id'], once, self._once_events, round(time.time() - pass_began, 1))   # its alerts are kept
+                _mark_analysed(self.camera['id'], once, self._once_events, pass_began)   # its alerts are kept
                 _replayed.add((self.camera['id'], once))
         finally:
             self.loop_offset += last_seconds + 1.0 / fps
@@ -567,6 +570,8 @@ class CameraRunner:
                 # A camera with no rule and nobody watching: the video's clock runs on without reading the file at all,
                 # and reading starts again at the right place when someone looks.
                 self.stop_flag.wait(0.1)
+                if getattr(self, 'next_pass', None) and time.time() >= self.next_pass:
+                    return                                      # the next pass of this sample video is due: it starts now
                 number = int((time.time() - started) * fps)
                 if total is None:
                     total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
