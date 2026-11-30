@@ -298,6 +298,8 @@ function TopBar({ onBell, onProfile }: { onBell: () => void; onProfile: () => vo
   const mine = alerts.filter((a) => isOpen(a) && a.deliveries.some((d) => d.to === me.id)).length;
   const page = PAGE_NAMES.find(([p]) => pathname.startsWith(p))?.[1];
   const title = page ?? 'Overview';
+  // The Overview is the Sentinel module's front page: "Home › Sentinel › Overview", headed "Sentinel Overview".
+  const front = !page && pathname === '/';
   // A page inside a section (a camera, a rule, an alert) gets that section as a crumb too.
   const parent = PARENTS.find(([p]) => pathname.startsWith(p));
   return (
@@ -307,7 +309,7 @@ function TopBar({ onBell, onProfile }: { onBell: () => void; onProfile: () => vo
           <Link to="/">Home</Link>
           <img className="crumbs__sep" src={assetUrl('qv/hdr/crumb.png')} alt="" />
           <button type="button" className="crumbs__link" onClick={() => window.dispatchEvent(new Event(OPEN_MENU))}>
-            Computer Vision Safety
+            {front ? 'Sentinel' : 'Computer Vision Safety'}
           </button>
           {parent && (
             <>
@@ -318,7 +320,7 @@ function TopBar({ onBell, onProfile }: { onBell: () => void; onProfile: () => vo
           <img className="crumbs__sep" src={assetUrl('qv/hdr/crumb.png')} alt="" />
           <span className="is-last">{title}</span>
         </nav>
-        <div className="hdr__h">{title}</div>
+        <div className="hdr__h">{front ? 'Sentinel Overview' : title}</div>
       </div>
       <span className="spacer" />
       <div className="hdr__icons">
