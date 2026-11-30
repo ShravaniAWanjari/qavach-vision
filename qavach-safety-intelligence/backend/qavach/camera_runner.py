@@ -42,6 +42,7 @@ BUFFER_FPS = PREVIEW_ONLY_FPS   # frames a second kept in the live buffer: above
 # seconds. Box positions go out as data (the browser draws them), so no picture is drawn on here at all.
 WATCH_SECONDS = 5.0
 CLIP_FPS = 3                 # pictures a second kept for an alert clip of a live camera (24 kept: the last 8 seconds)
+GROUP_ALERTS = ('dwells',)         # rules whose tracks going over the limit together make one alert boxing all of them
 ANALYSE_ONCE_FPS = 5               # DEMO: a sample video analysed only once is stepped through at this many frames a second
 MOMENT_FRAMES = 64                 # frames kept for the picture of a collision or near miss (about 6 s at 10 a second)
 CLIP_WIDTH = 640             # their width when nobody is watching (a watched camera reuses the live picture)
@@ -239,20 +240,37 @@ log = logging.getLogger('qavach.runner')
 _analysed_lock = threading.Lock()
 
 
+def _distinct(boxes, overlap=0.6):
+    """(x1, y1, x2, y2, confidence) boxes without the ones mostly covering a surer box: one object the tracker briefly split
+    in two is boxed once."""
+    kept = []
+    for b in sorted(boxes, key=lambda b: -b[4]):
+        area = max(1.0, (b[2] - b[0]) * (b[3] - b[1]))
+        if all(max(0.0, min(b[2], k[2]) - max(b[0], k[0])) * max(0.0, min(b[3], k[3]) - max(b[1], k[1])) / area < overlap for k in kept):
+            kept.append(b)
+    return kept
+
+
 def _analysed():
-    """Camera id -> the set-up its uploaded video was last analysed with in full (config.ANALYSED_FILE)."""
+    """Camera id -> {sig: the set-up its uploaded video was last analysed with in full, events: the alerts that pass raised}
+    (config.ANALYSED_FILE). An entry saved before the alerts were kept is just the set-up."""
     try:
-        return json.loads(config.ANALYSED_FILE.read_text())
+        done = json.loads(config.ANALYSED_FILE.read_text())
     except (OSError, ValueError):
         return {}
+    return {k: (v if isinstance(v, dict) else dict(sig=v, events=[])) for k, v in done.items()}
 
 
-def _mark_analysed(cam_id, signature):
+def _mark_analysed(cam_id, signature, events=()):
     with _analysed_lock:
         done = _analysed()
-        done[cam_id] = signature
+        done[cam_id] = dict(sig=signature, events=list(events))
         config.ANALYSED_FILE.parent.mkdir(parents=True, exist_ok=True)
         config.ANALYSED_FILE.write_text(json.dumps(done))
+
+
+# The (camera, set-up) pairs whose saved alerts this service has already published since it started: published once.
+_replayed = set()
 
 
 def _zones_box(engine, shape):
@@ -412,9 +430,17 @@ class CameraRunner:
         fire_engines = self.fire_cache[1]
         # DEMO: an uploaded video analysed once already with this very set-up plays on without detection (config).
         once = self._once_signature()
-        self.analysed_once = bool(once) and _analysed().get(self.camera['id']) == once
+        saved = _analysed().get(self.camera['id']) if once else None
+        self.analysed_once = bool(saved) and saved['sig'] == once
+        self._once_events = [] if once and not self.analysed_once else None     # the alerts of the one pass, to keep
         if self.analysed_once:
             engines, fire_engines = [], []
+            if (self.camera['id'], once) not in _replayed:
+                # analysed before this service started (a restart, a redeploy): its alerts are published again, so the
+                # console still gets them (it ignores an alert id it already has)
+                _replayed.add((self.camera['id'], once))
+                for event in saved.get('events', []):
+                    self.emit(dict(event))
         self._engines = engines
         self.stats['analysedOnce'] = self.analysed_once
         tracker = detector = region = fire_detector = None
@@ -465,7 +491,8 @@ class CameraRunner:
                 if reader:      # how fast the stream itself delivers, to tell a slow stream from a slow detector
                     self.stats['stream_fps'] = round(reader.count / max(time.time() - opened, 1e-6), 1)
             if once and not self.analysed_once and (engines or fire_engines) and done and not self.stop_flag.is_set():
-                _mark_analysed(self.camera['id'], once)          # played to the end with detection: its alerts are raised
+                _mark_analysed(self.camera['id'], once, self._once_events)   # played to the end with detection: its alerts are kept
+                _replayed.add((self.camera['id'], once))
         finally:
             self.loop_offset += last_seconds + 1.0 / fps
             if reader:
@@ -567,6 +594,14 @@ class CameraRunner:
         # A new dict each time: the status report may be reading the old one on another thread.
         self.stats['stageMs'] = {name: round(old.get(name, 0.0) * (1 - weight) + laps.get(name, 0.0) * weight, 1) for name in set(old) | set(laps)}
         self.stats['frameMs'] = round(self.stats.get('frameMs', total_ms) * (1 - weight) + total_ms * weight, 1)
+
+    def _emit(self, event):
+        """Publish an alert. One from the one-time pass of a sample video is marked `sample` (the console shows those even
+        to a browser that opens the site later) and kept, so it can be published again after a restart."""
+        if getattr(self, '_once_events', None) is not None:
+            event['sample'] = True
+            self._once_events.append(dict(event))
+        self.emit(event)
 
     def _once_signature(self):
         """What an uploaded video is analysed with (the video, zones and rules), when it is to be analysed only once; else None."""
@@ -688,9 +723,14 @@ class CameraRunner:
                         inside.add(track_id)
                     if state['waiting']:
                         waiting.add(track_id)
-                for event in events:
-                    if event['type'] == 'alert':
-                        self._alert(frame, rows, rule, engine, event, width, height)
+                alerts = [e for e in events if e['type'] == 'alert']
+                if alerts and engine.kind in GROUP_ALERTS:
+                    # Several vehicles over the time at once: one alert whose picture boxes every one of them (all the tracks
+                    # this rule has flagged now, the ones alerting this frame included), not one alert each.
+                    over = _distinct([tuple(float(v) for v in r[1:6]) for r in rows if info.get(r[0], {}).get('flagged')])
+                    alerts = [dict(alerts[0], boxes_px=over)] if len(over) > 1 else alerts
+                for event in alerts:
+                    self._alert(frame, rows, rule, engine, event, width, height)
             lap('rules', began)
         began = time.perf_counter()
         fires = self._process_fire(frame, seconds + self.loop_offset, fire_engines, fire_detector, width, height)
@@ -807,7 +847,7 @@ class CameraRunner:
         cv2.imwrite(str(config.SNAPSHOTS / f'{event_id}.jpg'), frame, [cv2.IMWRITE_JPEG_QUALITY, 88])
         self.stats['alerts'] += 1
         clip = self._clip(event_id)
-        self.emit(dict(
+        self._emit(dict(
             clip=clip, id=event_id, at=int(time.time() * 1000), cameraId=self.camera['id'], ruleId=rule['id'], condition='smoke',
             zoneId=event['zone_id'], zoneName=event['zone_name'] or WHOLE_VIEW['name'], hazard=event['hazard'],
             trackId=0, confidence=event['confidence'], dwell=event['dwell'], frames=event['frames'],
@@ -837,7 +877,12 @@ class CameraRunner:
         clip = self._clip(event_id)
         subject = kind_of(event['id']) if event['id'] else engine.subject
         extra = {k: event[k] for k in ('count', 'limit', 'direction', 'speed', 'distance', 'gap', 'other', 'level', 'cue', 'scene') if k in event}
-        self.emit(dict(
+        if event.get('boxes_px'):
+            # every box to draw on the picture, % of the view, with each one's confidence: [x, y, w, h, confidence]
+            extra['boxes'] = [[round(100 * bx1 / width, 1), round(100 * by1 / height, 1), round(100 * (bx2 - bx1) / width, 1),
+                               round(100 * (by2 - by1) / height, 1), round(bc, 2)] for bx1, by1, bx2, by2, bc in event['boxes_px']]
+            extra['count'] = len(extra['boxes'])
+        self._emit(dict(
             clip=clip, id=event_id, at=int(time.time() * 1000), cameraId=self.camera['id'], ruleId=rule['id'],
             condition=engine.kind, subject=subject,
             zoneId=None if event['zone_id'] in (WHOLE_VIEW['id'], OUTSIDE_ID) else event['zone_id'], zoneName=event['zone_name'],

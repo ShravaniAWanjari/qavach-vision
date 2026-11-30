@@ -208,6 +208,8 @@ export interface Alert {
   state: AlertState;
   /** Detection box, % of the camera view. */
   box: [number, number, number, number];
+  /** When several were caught at once (vehicles over the dwell time): every box to draw, % of the view, with its confidence. */
+  boxes?: [number, number, number, number, number][];
   confidence: number;
   /** The frame the alert was raised on (real cameras), relative to the detection service. */
   snapshot?: string;

@@ -85,8 +85,12 @@ export interface BackendEvent {
   reentry: boolean;
   mode: 'live' | 'test';
   box: [number, number, number, number];
+  /** Several vehicles over the time at once (dwell): every one to box on the picture, % of the view, with its confidence. */
+  boxes?: [number, number, number, number, number][];
   snapshot: string;
   clip?: string;
+  /** DEMO: raised by a sample video's one-time pass (often before anyone opened the site): shown even to a browser that came later. */
+  sample?: boolean;
 }
 export interface CameraStatus {
   state: 'starting' | 'running' | 'reconnecting' | 'error' | 'stopped';

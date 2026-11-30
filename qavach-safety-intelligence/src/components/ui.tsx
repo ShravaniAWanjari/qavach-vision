@@ -636,16 +636,28 @@ const BOX_PAD = 5;
 const BOX_MIN_W = 20;
 const BOX_MIN_H = 30;
 
+/** The alert's boxes: every one caught at once when there are several (vehicles over the dwell time), else its one box. */
 function DetectionBox({ alert, W, H }: { alert: Alert; W: number; H: number }) {
-  const [x, y, w, h] = alert.box;
-  const [stroke, fill, ink] = BOX_COLOR[alert.priority];
+  const boxes = alert.boxes?.length ? alert.boxes : [[...alert.box, alert.confidence] as [number, number, number, number, number]];
+  return (
+    <g>
+      {boxes.map((b, i) => (
+        <OneBox key={i} box={b} priority={alert.priority} W={W} H={H} />
+      ))}
+    </g>
+  );
+}
+
+function OneBox({ box, priority, W, H }: { box: [number, number, number, number, number]; priority: Priority; W: number; H: number }) {
+  const [x, y, w, h, confidence] = box;
+  const [stroke, fill, ink] = BOX_COLOR[priority];
   const vw = 100 * W;
   const vh = 100 * H;
   const bw = Math.max(w * W + 2 * BOX_PAD, BOX_MIN_W);
   const bh = Math.max(h * H + 2 * BOX_PAD, BOX_MIN_H);
   const bx = Math.min(vw - bw, Math.max(0, (x + w / 2) * W - bw / 2));
   const by = Math.min(vh - bh, Math.max(0, (y + h / 2) * H - bh / 2));
-  const label = `${Math.round(alert.confidence * 100)}%`;
+  const label = `${Math.round(confidence * 100)}%`;
   const lw = label.length * 6 + 8;
   const lh = 13;
   const ly = by - lh >= 0 ? by - lh : by + bh; // above the box, or below it when the box touches the top edge

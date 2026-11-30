@@ -192,6 +192,7 @@ function eventDetail(ev: BackendEvent, rule: Rule, where: string): string {
   if (ev.hazard) return `${ev.hazard === 'fire' ? 'Fire' : 'Smoke'} seen in ${ev.frames} of the last 8 analysed frames, in ${where}${back}`;
   switch (ev.condition ?? rule.condition) {
     case 'dwells':
+      if (ev.boxes && ev.boxes.length > 1) return `${ev.boxes.length} ${ev.subject === 'vehicle' ? 'vehicles' : 'people'} stayed in ${where} for ${seen} or more ${need}`;
       return `${who} stayed in ${where} for ${seen} ${need}${back}`;
     case 'outside':
       return `${who} ${where} for ${seen} ${need} · moved ${Math.round(ev.moved)}px${back}`;
@@ -265,6 +266,7 @@ export function raiseFromEvent(ev: BackendEvent, rule: Rule, cam: Camera): Alert
     at: ev.at,
     state: 'new',
     box: ev.box,
+    boxes: ev.boxes,
     confidence: ev.confidence,
     snapshot: ev.snapshot,
     clip: ev.clip,
