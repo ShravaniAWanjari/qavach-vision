@@ -65,6 +65,30 @@ def test_two_vehicles_the_detector_merges_into_one_box_at_impact_still_count():
     assert len(alerts) == 1
 
 
+def head_on_with_one_driving_at_the_camera(n=40):
+    """A forklift crossing the picture meets a van coming straight at the camera, whose box grows about 1.14 times a frame (almost
+    twice in a second): the detector sees the two as one box at impact, and they stay where they met."""
+    frames, joined = [], None
+    for k in range(n):
+        if joined is None:
+            fork_x, van_w = 150 + 35 * k, 100 * 1.14 ** k
+            van_x = 800 - 35 * k
+            fork, van = box(V + 1, fork_x, 505, 280, 210), box(V + 2, van_x, 410 + 17 * k, van_w, 0.75 * van_w)
+            if fork[3] >= van[1]:                                # the boxes meet
+                joined = box(V + 3, (fork[1] + van[3]) / 2, 520, van[3] - fork[1], 215)
+                frames.append([joined])
+            else:
+                frames.append([fork, van])
+        else:
+            frames.append([joined])
+    return frames
+
+
+def test_a_vehicle_driving_at_the_camera_that_grows_a_lot_between_frames_is_still_a_crash():
+    alerts = run(CollisionRule([FULL], rule()), head_on_with_one_driving_at_the_camera())
+    assert len(alerts) == 1
+
+
 def test_a_person_walking_into_a_parked_vehicle_is_not_struck():
     frames = [[box(V + 1, 900, 500, 200, 120), person(1, min(400 + 40 * k, 780), 500)] for k in range(25)]
     assert run(CollisionRule([FULL], rule()), frames) == []

@@ -606,6 +606,8 @@ COLLIDE_SAME_GROUND = 0.35      # bottom edges this close, in the taller one's h
 COLLIDE_CLOSING = 0.3           # the gap shrank at least this many widths (of the smaller one) a second just before
 COLLIDE_MOVING = 0.15           # and at least one of them moved this many of its own widths a second
 COLLIDE_WINDOW = 1.0            # seconds looked back over for closing in and moving
+COLLIDE_GROWTH = 1.6            # the same object looks at most this many times bigger or smaller half a second apart; more over longer
+COLLIDE_GROWTH_MAX = 2.5        # time (a vehicle driving at the camera), never past this
 COLLIDE_IMPACT = 0.25           # the striker still moved this many of its widths a second just before contact: a forklift
                                 # easing up to a truck to load has slowed to a crawl by then, a crash has not
 COLLIDE_KNOCKED = 0.5           # a struck object that stood still and is then shoved this many of its widths away, or a
@@ -681,7 +683,7 @@ class CollisionRule(_SustainedRule):
         self._last_frame = None             # when the previous frame came: the time between frames sets how far ahead to look
 
     @staticmethod
-    def _options(box, kind, frame, reach, rivals=()):
+    def _options(box, kind, frame, reach, rivals=(), grow=1.6):
         """The boxes in `frame` (seconds, items) of the same kind and about the same size within reach of `box`: [(distance, box)].
         A box that one of `rivals` (the other objects there now) is nearer to is theirs, not this one's: a one-frame ghost box
         must not take over where a vehicle that is still there was a moment ago, and look as if it moved fast."""
@@ -690,7 +692,7 @@ class CollisionRule(_SustainedRule):
         w = max(1.0, box[2] - box[0])
         out = []
         for _, k, q in frame[1]:
-            if k != kind or not 0.6 <= (q[2] - q[0]) / w <= 1.6:
+            if k != kind or not 1.0 / grow <= (q[2] - q[0]) / w <= grow:
                 continue
             d = dist(box, q)
             if d > reach * w + 4:
@@ -705,15 +707,24 @@ class CollisionRule(_SustainedRule):
         """The box in `frame` of the same kind and about the same size nearest to `box`, or None."""
         return min(cls._options(box, kind, frame, reach), default=None, key=lambda o: o[0])
 
+    @staticmethod
+    def _growth(dt):
+        """How much bigger or smaller (as a factor) the same object may look dt seconds apart. A vehicle driving at the camera
+        grows about 1.9 times in a second (a van seen head on), so the limit widens with the time looked back: 1.6 up to half a
+        second, then 1.6 for every further half second, never past 2.5 (a different object of that size is not the same one)."""
+        return min(COLLIDE_GROWTH_MAX, COLLIDE_GROWTH ** max(1.0, dt / 0.5))
+
     @classmethod
-    def _match_pair(cls, a, ka, b, kb, frame, reach, now=()):
+    def _match_pair(cls, a, ka, b, kb, frame, reach, now=(), dt=None):
         """Where `a` and `b` were in `frame`: two different boxes, the pairing that moved them least (at a low frame rate the
-        nearest box to a moving vehicle may be the one it is about to hit), or (None, None)."""
+        nearest box to a moving vehicle may be the one it is about to hit), or (None, None). `dt`: seconds since `frame`, which
+        sets how much the size of an object may have changed."""
         best = (None, None)
         rivals_a = [q for k, q in now if k == ka and q is not a]
         rivals_b = [q for k, q in now if k == kb and q is not b]
-        for oa in cls._options(a, ka, frame, reach, rivals_a):
-            for ob in cls._options(b, kb, frame, reach, rivals_b):
+        grow = COLLIDE_GROWTH if dt is None else cls._growth(dt)
+        for oa in cls._options(a, ka, frame, reach, rivals_a, grow):
+            for ob in cls._options(b, kb, frame, reach, rivals_b, grow):
                 if oa[1] != ob[1] and (best[0] is None or oa[0] + ob[0] < best[0][0] + best[1][0]):
                     best = (oa, ob)
         return best
@@ -725,7 +736,7 @@ class CollisionRule(_SustainedRule):
         if late is None:
             return float('inf')
         dt = seconds - late[0]
-        ms, _ = self._match_pair(sbox, sk, obox, ok_, late, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), now)
+        ms, _ = self._match_pair(sbox, sk, obox, ok_, late, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), now, dt)
         return float('inf') if ms is None else ms[0] / max(1.0, sbox[2] - sbox[0]) / dt
 
     @staticmethod
@@ -787,7 +798,7 @@ class CollisionRule(_SustainedRule):
                 if zone is None or then is None:
                     continue
                 dt = seconds - then[0]
-                ma, mb = self._match_pair(a, ka, b, kb, then, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), current)
+                ma, mb = self._match_pair(a, ka, b, kb, then, max(2.0 * COLLIDE_WINDOW, 2.0 * dt), current, dt)
                 if ma is None or mb is None:
                     continue
                 closing = (_gap(ma[1], mb[1]) - gap) / narrow / dt
