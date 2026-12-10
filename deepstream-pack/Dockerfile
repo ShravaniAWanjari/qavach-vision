@@ -22,5 +22,10 @@ RUN python3 -c "import tensorrt" 2>/dev/null || { \
 
 WORKDIR /work
 COPY . /work
-RUN python3 -c "import pyds, torch, tensorrt, ultralytics; print('pyds ok, torch', torch.__version__, 'tensorrt', tensorrt.__version__)"
+RUN sed -i 's/\r$//' /work/*.sh \
+    && mkdir -p /tmp/cuda-stubs && ln -s /usr/local/cuda/lib64/stubs/libcuda.so /tmp/cuda-stubs/libcuda.so.1 \
+    && LD_LIBRARY_PATH=/tmp/cuda-stubs:${LD_LIBRARY_PATH} python3 -c "import pyds, torch, tensorrt, ultralytics; print('pyds ok, torch', torch.__version__, 'tensorrt', tensorrt.__version__)" \
+    && rm -rf /tmp/cuda-stubs
+# Omit /usr/lib/x86_64-linux-gnu from LD_LIBRARY_PATH so the base image's 0-byte driver stubs don't shadow CDI/WSL driver mounts in ld.so.cache
+ENV LD_LIBRARY_PATH=/opt/tritonserver/lib:/usr/src/tensorrt/lib:/opt/riva/lib:/usr/local/cuda-12/lib64:/opt/hpcx/ucc/lib/:/opt/hpcx/ucx/lib/:/usr/local/cuda/compat/lib:/usr/local/nvidia/lib:/usr/local/nvidia/lib64:/.local/lib
 CMD ["python3", "run_all.py"]

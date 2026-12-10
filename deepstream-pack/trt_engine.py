@@ -3,7 +3,7 @@
 Static shapes only: on the L4 a dynamic-shape engine crashed with "illegal memory access".
 Engines are built on the GPU that runs them (they are not portable) and cached in engines/.
 """
-import json, os, time
+import json, os, shutil, time
 from pathlib import Path
 
 import torch
@@ -22,7 +22,7 @@ def build(pt, h, w, batch, out_dir):
     if not onnx.exists():
         from ultralytics import YOLO
         src = YOLO(str(pt)).export(format='onnx', imgsz=(h, w), batch=batch, dynamic=False, simplify=True, half=False)
-        os.replace(src, onnx)
+        shutil.move(str(src), str(onnx))
     t = time.time()
     b = trt.Builder(LOG); net = b.create_network(0); parser = trt.OnnxParser(net, LOG)
     if not parser.parse(onnx.read_bytes()):
