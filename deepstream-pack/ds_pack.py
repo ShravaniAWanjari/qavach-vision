@@ -5,12 +5,23 @@
     -> [probe: zone crops packed into canvases on the GPU, TensorRT, NMS, boxes mapped back, object meta added]
     -> nvtracker (NvSORT by default) -> fakesink (sync: paced like live cameras)
 
+Fixes after the first RTX 4060 run (DeepStream-Packing-Research-Report.md, priority 1):
+- detection runs on its own CUDA stream, not the legacy default stream that serialised it behind
+  DeepStream's decoders, converter and tracker (and made TensorRT add extra synchronisations);
+- every frame the probe has looked at is marked bInferDone = 1, otherwise nvtracker treats it as a skipped
+  frame and drops all detections (tracked_share was None in every tracked run);
+- the tracker config is the DeepStream sample with its track timings set for 5 analysed frames a second;
+- looped files play at their real 25 fps (nvstreammux live-source=0, the sink syncs on the file timestamps)
+  instead of as fast as NVDEC can decode; --pacing unpaced restores the old behaviour;
+- nvstreammux waits one full frame interval (200 ms at 5 fps) for a batch instead of half, so a slow
+  probe no longer turns into partial batches.
+
 Everything per frame stays in C/CUDA (decode, batching, conversion, tracking). Python runs once per batch of K
 frames, not once per camera, which is what limited the L4 test (one thread per camera plus one detect loop).
 
 Usage (inside the container):  python3 ds_pack.py --cameras 60 --mode pack_sized --stream sub --out results/x.json
 """
-import argparse, ctypes, json, os, statistics, sys, threading, time
+import argparse, ctypes, json, os, re, statistics, sys, threading, time
 from pathlib import Path
 
 import gi
@@ -39,6 +50,11 @@ ap.add_argument('--warmup', type=float, default=15)
 ap.add_argument('--seconds', type=float, default=45)
 ap.add_argument('--batch', type=int, default=16, help='TensorRT engine batch')
 ap.add_argument('--media', default=str(HERE / 'media'))
+ap.add_argument('--pacing', default='realtime', choices=['realtime', 'unpaced'],
+                help='realtime: looped files play at 25 fps like cameras; unpaced: as fast as NVDEC decodes (first run)')
+ap.add_argument('--push-timeout-ms', type=float, default=None, help='nvstreammux batch wait (default one frame interval)')
+ap.add_argument('--probation', type=int, default=2, help='tracker: frames before a new track gets an id (sample: 5 at 30 fps)')
+ap.add_argument('--shadow', type=int, default=10, help='tracker: frames a lost track is kept (10 = 2 s at 5 fps)')
 ap.add_argument('--out', required=True)
 A = ap.parse_args()
 
@@ -46,6 +62,11 @@ W, H = STREAMS[A.stream]
 CAMS = json.loads((HERE / 'data' / 'cams.json').read_text())
 K = A.cameras
 MEM = int(getattr(pyds, 'NVBUF_MEM_CUDA_DEVICE', 2))      # NvBufSurfaceMemType: 2 = CUDA device memory
+PUSH_US = int(1000 * (A.push_timeout_ms if A.push_timeout_ms is not None else 1000 / A.fps))
+# Detection gets its own (non-blocking) CUDA stream. Torch work inside `with torch.cuda.stream(STREAM)` and the TensorRT
+# call (Engine uses torch.cuda.current_stream()) then never wait on, or make others wait on, the legacy default stream.
+# DeepStream elements finish their GPU work before they push a buffer, so the surfaces are ready when the probe runs.
+STREAM = torch.cuda.Stream()
 
 # ------------------------------------------------------------------ detector
 PLAN = FWD = None
@@ -53,9 +74,10 @@ if A.mode != 'pipeline_only':
     PLAN = Plan(K, A.mode, CAMS, [(H, W)] * len(CAMS), ref_w=1280)
     eh, ew = PLAN.shape
     FWD = Engine(build(HERE / 'data' / 'yolo11s.pt', eh, ew, A.batch, HERE / 'engines'))
-    CANVAS = torch.empty((PLAN.n_img, 3, eh, ew), device='cuda', dtype=torch.half)
-    for _ in range(3): detect(FWD, CANVAS, A.batch)      # warm the engine
-    torch.cuda.synchronize()
+    with torch.cuda.stream(STREAM):
+        CANVAS = torch.empty((PLAN.n_img, 3, eh, ew), device='cuda', dtype=torch.half)
+        for _ in range(3): detect(FWD, CANVAS, A.batch)  # warm the engine
+    STREAM.synchronize()
 
 # ------------------------------------------------------------------ stats
 ST = {'probe_s': [], 'fill': [], 'objects': 0, 'frames_in': 0, 'tracked': 0, 'seen': 0}
@@ -106,11 +128,15 @@ def detect_probe(pad, info):
     t0 = time.perf_counter()
     bm = pyds.gst_buffer_get_nvds_batch_meta(hash(buf))
     frames, metas = frames_of(buf, bm)
-    x = PLAN.build(frames, 'cuda', out=CANVAS)
-    per = PLAN.to_cameras(detect(FWD, x, A.batch))         # detect() ends with .cpu(): the GPU work is finished here
+    with torch.cuda.stream(STREAM):
+        x = PLAN.build(frames, 'cuda', out=CANVAS)
+        det = detect(FWD, x, A.batch)                      # ends with .cpu(): waits for this stream only
+    per = PLAN.to_cameras(det)
     n = 0
     for j, fm in enumerate(metas):
-        if fm is not None and per[j]: add_objects(bm, fm, per[j]); n += len(per[j])
+        if fm is None: continue
+        fm.bInferDone = 1                                  # what nvinfer would set: the tracker uses these boxes
+        if per[j]: add_objects(bm, fm, per[j]); n += len(per[j])
     if MEASURE['on']:
         with LOCK:
             ST['probe_s'].append(time.perf_counter() - t0); ST['fill'].append(sum(f is not None for f in frames))
@@ -147,6 +173,18 @@ def tracker_config(name):
     sys.exit(f'no tracker config found under {DS}/samples/configs; run with --tracker none')
 
 
+def tracker_5fps(cfg):
+    """Copy of the sample tracker config with its frame counts set for A.fps analysed frames a second. The samples are
+    tuned for 30 fps: probationAge 5 would hold every new track back for a full second at 5 fps."""
+    text = Path(cfg).read_text(); changed = {}
+    for key, val in (('probationAge', A.probation), ('maxShadowTrackingAge', A.shadow)):
+        text, n = re.subn(rf'^(\s*{key}\s*:\s*)\d+', rf'\g<1>{val}', text, flags=re.M)
+        if n: changed[key] = val
+    out = HERE / 'engines' / f'{Path(cfg).stem}_{A.fps}fps.yml'
+    out.parent.mkdir(parents=True, exist_ok=True); out.write_text(text)
+    return out, changed
+
+
 def make(kind, name, **props):
     e = Gst.ElementFactory.make(kind, name)
     if e is None: sys.exit(f'cannot create {kind}: is DeepStream installed and the GPU visible?')
@@ -154,12 +192,17 @@ def make(kind, name, **props):
     return e
 
 
+TRK = {}
+
+
 def main():
     Gst.init(None)
     pipe = Gst.Pipeline.new('pack')
-    mux = make('nvstreammux', 'mux', batch_size=K, width=W, height=H, batched_push_timeout=int(1e6 / A.fps / 2),
+    mux = make('nvstreammux', 'mux', batch_size=K, width=W, height=H, batched_push_timeout=PUSH_US,
                nvbuf_memory_type=MEM, gpu_id=0)
-    if mux.find_property('live-source'): mux.set_property('live-source', 1)
+    # live-source=1 stamps batches with the wall clock, so the synced sink never slowed the looped files down and NVDEC
+    # decoded flat out. With 0 the file timestamps are kept and the sink plays them at their real 25 fps.
+    if mux.find_property('live-source'): mux.set_property('live-source', 1 if A.pacing == 'unpaced' else 0)
     pipe.add(mux)
     for j in range(K):
         clip = Path(A.media) / A.stream / CAMS[j % len(CAMS)]['clip']
@@ -181,7 +224,8 @@ def main():
     q2 = make('queue', 'q2')
     chain = [q1, conv, caps, q2]
     if A.tracker != 'none':
-        cfg = tracker_config(A.tracker); print('tracker config:', cfg, flush=True)
+        cfg, TRK['changed'] = tracker_5fps(tracker_config(A.tracker)); TRK['config'] = str(cfg)
+        print('tracker config:', cfg, TRK['changed'], flush=True)
         chain.append(make('nvtracker', 'tracker', ll_lib_file=str(DS / 'lib/libnvds_nvmultiobjecttracker.so'),
                           ll_config_file=str(cfg), tracker_width=640, tracker_height=384, gpu_id=0))
     sink = make('fakesink', 'sink', sync=True, qos=False)     # sync: frames are paced like live cameras
@@ -204,7 +248,9 @@ def main():
 
     gpu = sampler()
     proc = psutil.Process()
-    res = {'mode': A.mode, 'stream': A.stream, 'frame': f'{W}x{H}', 'cameras': K, 'tracker': A.tracker, 'fps_target': A.fps}
+    res = {'mode': A.mode, 'stream': A.stream, 'frame': f'{W}x{H}', 'cameras': K, 'tracker': A.tracker, 'fps_target': A.fps,
+           'pacing': A.pacing, 'push_timeout_ms': PUSH_US / 1000, 'detect_stream': 'own'}
+    if TRK: res.update(tracker_config=TRK['config'], tracker_overrides=TRK['changed'])
     if PLAN: res.update(detector_images_per_batch=PLAN.n_img, image_shape=list(PLAN.shape),
                         pixels_per_camera_frame=round(PLAN.pixels / K))
     marks = {}

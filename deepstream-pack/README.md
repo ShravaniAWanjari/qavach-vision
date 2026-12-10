@@ -63,7 +63,28 @@ Setups in the live ladder:
 
 A run "keeps up" when cameras average at least 97% of 5 frames a second and none drops below 4.5.
 
-## Troubleshooting
+## Changes after the first PC run (10 Dec 2026)
+
+The first run on the RTX 4060 laptop (`results/`, report in `../DeepStream-Packing-Research-Report.md`) found four
+problems in `ds_pack.py`. The priority 1 fixes are in:
+
+- **Own CUDA stream for detection.** The probe's packing, TensorRT and NMS ran on the legacy default stream, which made
+  them wait behind every decoder, the converter and the tracker (3.7x slower than the detector alone).
+- **The tracker gets the boxes.** Each frame the probe has looked at is marked `bInferDone = 1`, as `nvinfer` does.
+  Without it NvSORT dropped every box (`tracked_share` was `None`).
+- **Tracker timings for 5 fps.** A copy of the sample config with `probationAge 2` and `maxShadowTrackingAge 10`
+  (0.4 s to an id, 2 s memory) is written to `engines/` (`--probation`, `--shadow` to change).
+- **Real-time playback.** Looped files now play at 25 fps like cameras (`nvstreammux live-source=0`), not as fast as
+  NVDEC decodes; `--pacing unpaced` gives the old behaviour. The batch wait is one frame interval (200 ms), not half.
+
+Each result file records `pacing`, `push_timeout_ms`, `tracker_overrides` and `detect_stream`. Rerun into a new folder
+so the first run stays for comparison:
+
+```bash
+python3 run_all.py --results results-fix1 --ladder 40,50,60,75,90,110,130,160
+```
+
+
 
 - **The image won't pull** (`nvcr.io` denied): run `docker login nvcr.io`. The username is `$oauthtoken` and the password is an NGC API key. To try another DeepStream release, use `docker build --build-arg BASE=<image> -t ds-pack .`. The Python bindings in the Dockerfile are for DeepStream 8.0.
 - **`cannot create nvurisrcbin`** or GStreamer errors: inside the container, run `gst-inspect-1.0 nvurisrcbin`. If it is missing, the GPU isn't reaching the container.

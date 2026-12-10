@@ -13,11 +13,12 @@ import argparse, json, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-RES = HERE / 'results'; RES.mkdir(exist_ok=True)
 ap = argparse.ArgumentParser()
 ap.add_argument('--quick', action='store_true')
 ap.add_argument('--ladder', default='20,40,60,80,100,130,160,200,250')
+ap.add_argument('--results', default='results', help='output folder (keep earlier runs by giving a new name)')
 A = ap.parse_args()
+RES = HERE / A.results; RES.mkdir(exist_ok=True)
 
 LADDER = [10, 20] if A.quick else [int(v) for v in A.ladder.split(',')]
 WARM, SECS = (8, 15) if A.quick else (15, 45)
