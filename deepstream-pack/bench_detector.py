@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2, numpy as np, torch
 
 from pack_core import Plan, detect
+import fused_pack
 from trt_engine import Engine, build
 
 HERE = Path(__file__).resolve().parent
@@ -19,6 +20,7 @@ ap.add_argument('--modes', default='full,pack_same,pack_sized')
 ap.add_argument('--cameras', default='11,55,110,220')
 ap.add_argument('--seconds', type=float, default=8)
 ap.add_argument('--batch', type=int, default=16)
+ap.add_argument('--packs', default='torch,fused', help='packing: torch (per camera, Python loop), fused (one kernel)')
 ap.add_argument('--out', required=True)
 A = ap.parse_args()
 
@@ -44,16 +46,31 @@ def main():
     engines = {}
     for mode in A.modes.split(','):
         for k in [int(v) for v in A.cameras.split(',')]:
-            pl = Plan(k, mode, CAMS, hw, ref_w=1280)
-            if pl.shape not in engines: engines[pl.shape] = Engine(build(HERE / 'data' / 'yolo11s.pt', *pl.shape, A.batch, HERE / 'engines'))
-            fwd = engines[pl.shape]; canvas = torch.empty((pl.n_img, 3) + pl.shape, device='cuda', dtype=torch.half)
-            at = lambda t: [bank[j % len(CAMS)][(t + j // len(CAMS)) % len(bank[0])] for j in range(k)]
-            for t in range(3): pl.to_cameras(detect(fwd, pl.build(at(t), 'cuda', canvas), A.batch))
+          pl = Plan(k, mode, CAMS, hw, ref_w=1280)
+          if pl.shape not in engines: engines[pl.shape] = Engine(build(HERE / 'data' / 'yolo11s.pt', *pl.shape, A.batch, HERE / 'engines'))
+          fwd = engines[pl.shape]
+          at = lambda t: [bank[j % len(CAMS)][(t + j // len(CAMS)) % len(bank[0])] for j in range(k)]
+          for impl in A.packs.split(','):
+            extra = {}
+            canvas = fused_pack.fill_canvas(torch.empty((pl.n_img, 3) + pl.shape, device='cuda', dtype=torch.half))
+            if impl == 'fused':
+                try:
+                    pk = fused_pack.FusedPacker(pl)
+                    ref = pl.build(at(0), 'cuda')
+                    pk([fused_pack.desc(f) for f in at(0)], canvas); torch.cuda.synchronize()
+                    extra['pack_check_max_diff'] = round(float((canvas.float() - ref.float()).abs().max()), 6)
+                except Exception as e:
+                    r = {'stream': A.stream, 'mode': mode, 'cameras_in_step': k, 'pack_impl': impl, 'error': repr(e)[:300]}
+                    print(json.dumps(r), flush=True); rows.append(r); continue
+                pack = lambda fr: pk([fused_pack.desc(f) for f in fr], canvas)
+            else:
+                pack = lambda fr: pl.build(fr, 'cuda', canvas)
+            for t in range(3): pl.to_cameras(detect(fwd, pack(at(t)), A.batch))
             torch.cuda.synchronize(); n = 0; a = time.perf_counter()
             while time.perf_counter() - a < A.seconds:
-                pl.to_cameras(detect(fwd, pl.build(at(n), 'cuda', canvas), A.batch)); n += 1
+                pl.to_cameras(detect(fwd, pack(at(n)), A.batch)); n += 1
             dt = time.perf_counter() - a; per = dt / (n * k)
-            r = {'stream': A.stream, 'mode': mode, 'cameras_in_step': k, 'detector_images_per_step': pl.n_img,
+            r = {'stream': A.stream, 'mode': mode, 'pack_impl': impl, **extra, 'cameras_in_step': k, 'detector_images_per_step': pl.n_img,
                  'image_shape': list(pl.shape), 'pixels_per_camera_frame': round(pl.pixels / k),
                  'ms_per_step': round(1000 * dt / n, 2), 'ms_per_camera_frame': round(1000 * per, 3),
                  'cameras_at_5fps_100pct': round(1 / (FPS * per)), 'cameras_at_5fps_80pct': round(PLAN_BUSY / (FPS * per))}

@@ -52,7 +52,7 @@ class Plan:
             s = {'full': 0.5, 'pack_same': 0.5, 'pack_sized': c['scale_sized_mac']}[mode] * ref_w / w
             if mode == 'full': box = [0, 0, w, h]; s = FW / w
             cw, chh = max(1, round((box[2] - box[0]) * s)), max(1, round((box[3] - box[1]) * s))
-            self.items.append({'cam': j % len(cams), 'box': box, 's': s, 'size': (cw, chh), 'pts': pts})
+            self.items.append({'cam': j % len(cams), 'box': box, 's': s, 'size': (cw, chh), 'pts': pts, 'hw': (h, w)})
         if mode == 'full':
             self.n_img, self.shape = k, (FH, FW)
             for j, it in enumerate(self.items): it['place'] = (j, 0, 0)
@@ -63,6 +63,12 @@ class Plan:
         self.pixels = self.n_img * self.shape[0] * self.shape[1]
         self.by_img = {}
         for j, it in enumerate(self.items): self.by_img.setdefault(it['place'][0], []).append(j)
+        # crop rectangles as arrays, for the vectorised mapping back (canvas, x, y, w, h, scale, box x, box y)
+        self.rect = np.array([(it['place'][0], it['place'][1], it['place'][2], it['size'][0], it['size'][1],
+                               it['s'], it['box'][0], it['box'][1]) for it in self.items], np.float64)
+
+    def frame_hw_of(self, j):
+        return self.items[j]['hw']
 
     def build(self, frames, device, out=None):
         """frames: list of K entries, each an H x W x C uint8 tensor (C = 3 or 4, RGB(A), any strides) or None
@@ -77,19 +83,44 @@ class Plan:
             out[ci, :, py:py + h, px:px + w] = F.interpolate(crop, size=(h, w), mode='bilinear', align_corners=False)[0] / 255
         return out
 
+    def to_cameras_arrays(self, det):
+        """Vectorised mapping back. det rows (x1, y1, x2, y2, score, cls, img) in canvas pixels ->
+        (camera index, boxes in that camera's frame pixels (n x 4), class, score) as NumPy arrays, in det order.
+        A box belongs to the first crop (lowest camera index) holding its centre; boxes in no crop are dropped."""
+        d = (det.numpy() if isinstance(det, torch.Tensor) else np.asarray(det)).astype(np.float64).reshape(-1, 7)
+        if len(d) == 0:
+            return np.zeros(0, np.int64), np.zeros((0, 4)), np.zeros(0, np.int64), np.zeros(0)
+        cx, cy, img = (d[:, 0] + d[:, 2]) / 2, (d[:, 1] + d[:, 3]) / 2, d[:, 6]
+        R = self.rect
+        hit = ((img[:, None] == R[:, 0]) & (cx[:, None] >= R[:, 1]) & (cx[:, None] < R[:, 1] + R[:, 3])
+               & (cy[:, None] >= R[:, 2]) & (cy[:, None] < R[:, 2] + R[:, 4]))
+        ok = hit.any(1); j = hit.argmax(1)[ok]; d = d[ok]; r = R[j]
+        off = np.stack([r[:, 1], r[:, 2], r[:, 1], r[:, 2]], 1); org = np.stack([r[:, 6], r[:, 7], r[:, 6], r[:, 7]], 1)
+        boxes = (d[:, :4] - off) / r[:, 5:6] + org
+        return j, boxes, d[:, 5].astype(np.int64), d[:, 4]
+
+    def feet_in_zone(self, j, boxes):
+        """True where the bottom centre of each box (camera j[i]) lies inside that camera's zone polygon."""
+        keep = np.zeros(len(j), bool)
+        if len(j) == 0: return keep
+        fx, fy = (boxes[:, 0] + boxes[:, 2]) / 2, boxes[:, 3]
+        for cam in np.unique(j):
+            sel = np.nonzero(j == cam)[0]; pts = self.items[cam]['pts']
+            x, y, inside = fx[sel], fy[sel], np.zeros(len(sel), bool)
+            for (ax, ay), (bx, by) in zip(pts, np.roll(pts, -1, 0)):      # even-odd ray casting
+                cross = (ay > y) != (by > y)
+                xi = ax + (y - ay) * (bx - ax) / np.where(by - ay == 0, 1e-12, by - ay)
+                inside ^= cross & (x < xi)
+            keep[sel] = inside
+        return keep
+
     def to_cameras(self, det):
         """det rows (x1, y1, x2, y2, score, cls, img) in canvas pixels -> per camera [(x1, y1, x2, y2, cls, score)]
         in that camera's frame pixels. A box belongs to the crop holding its centre."""
         per = [[] for _ in range(self.k)]
-        for r in det.tolist():
-            cx, cy = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
-            for j in self.by_img.get(int(r[6]), []):
-                it = self.items[j]; _, px, py = it['place']; w, h = it['size']
-                if px <= cx < px + w and py <= cy < py + h:
-                    s = it['s']; bx, by = it['box'][:2]
-                    per[j].append(((r[0] - px) / s + bx, (r[1] - py) / s + by, (r[2] - px) / s + bx, (r[3] - py) / s + by,
-                                   int(r[5]), r[4]))
-                    break
+        j, b, c, s = self.to_cameras_arrays(det)
+        for jj, bb, cc, ss in zip(j.tolist(), b.tolist(), c.tolist(), s.tolist()):
+            per[jj].append((bb[0], bb[1], bb[2], bb[3], cc, ss))
         return per
 
 

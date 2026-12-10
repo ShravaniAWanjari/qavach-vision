@@ -3,6 +3,8 @@
 1. Same packing as the L4 test: pixels per camera frame equal the L4's numbers exactly.
 2. Valid layouts at 11-250 cameras, both streams: every crop placed, inside its canvas, no overlaps.
 3. Mapping back: a box placed in each crop maps back to the same place in its camera's frame.
+3b. The one-kernel packing (fused_pack.py) does the same arithmetic as the PyTorch packing (NumPy copy of the
+    kernel vs Plan.build), and the zone test agrees with OpenCV's.
 4. End to end on Apple's GPU: frames handed over the way DeepStream does (RGBA, padded rows), packed, detected,
    mapped back, then matched against each camera alone at 1280 (objects in the zone), like the L4 accuracy stage.
 Run: ~/.local/share/stress-venv/bin/python test_mac.py
@@ -69,6 +71,23 @@ def t_roundtrip():
     return {'max_error_px': worst}
 
 
+def t_fused_math():
+    from fused_pack import emulate
+    worst = 0
+    for hw, ch in (((720, 1280), 4), ((360, 640), 3)):
+        for mode in ('full', 'pack_same', 'pack_sized'):
+            pl = Plan(23, mode, CAMS, [hw] * len(CAMS)); rng = np.random.default_rng(1)
+            fr = [None if j == 7 else rng.integers(0, 256, (hw[0], hw[1], ch), dtype=np.uint8) for j in range(pl.k)]
+            ref = pl.build([None if f is None else torch.from_numpy(f) for f in fr], 'cpu').numpy()
+            worst = max(worst, float(np.abs(emulate(pl, fr) - ref).max()))
+    assert worst < 1e-3, worst
+    pl = Plan(11, 'pack_sized', CAMS, [(720, 1280)] * len(CAMS)); rng = np.random.default_rng(2)
+    j = rng.integers(0, 11, 5000); xy = rng.uniform([0, 0], [1280, 720], (5000, 2))
+    got = pl.feet_in_zone(j, np.c_[xy[:, 0] - 5, xy[:, 1] - 40, xy[:, 0] + 5, xy[:, 1]])
+    want = np.array([cv2.pointPolygonTest(pl.items[a]['pts'], (float(x), float(y)), False) > 0 for a, (x, y) in zip(j, xy)])
+    return {'max_diff_vs_pytorch_packing': worst, 'zone_test_agreement': float((got == want).mean())}
+
+
 def iou(a, b):
     ix = max(0, min(a[2], b[2]) - max(a[0], b[0])); iy = max(0, min(a[3], b[3]) - max(a[1], b[1])); i = ix * iy
     return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i + 1e-9)
@@ -127,7 +146,7 @@ def t_end_to_end(hw, n_frames=6):
 
 if __name__ == '__main__':
     hw = native_hw()
-    for name, fn in (('same_as_l4', lambda: t_same_as_l4(hw)), ('layouts', t_layouts), ('roundtrip', t_roundtrip),
+    for name, fn in (('same_as_l4', lambda: t_same_as_l4(hw)), ('layouts', t_layouts), ('roundtrip', t_roundtrip), ('fused_math', t_fused_math),
                      ('end_to_end_mps', lambda: t_end_to_end(hw))):
         t = time.time(); RES[name] = fn(); print(f'PASS {name} ({time.time() - t:.0f} s):', RES[name], flush=True)
     (OUT / 'results.json').write_text(json.dumps(RES, indent=1))

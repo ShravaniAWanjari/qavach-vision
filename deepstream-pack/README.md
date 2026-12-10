@@ -52,10 +52,10 @@ Send back the `results/` folder, mainly `results/SUMMARY.md` and `results/summar
 
 | Step | What | Output |
 |---|---|---|
-| prepare.sh | The 11 demo clips → 25 fps H.264, main stream 1280×720 and substream 640×360 | media/ |
-| bench_detector.py | Detector only, frames already on the GPU: today's full frame vs packed (same, sized); TensorRT FP16 | results/detector_*.json |
+| prepare.sh | The 11 demo clips → H.264 at 25 fps and at 15 fps, main stream 1280×720 and substream 640×360 | media/ |
+| bench_detector.py | Detector only, frames already on the GPU: today's full frame vs packed (same, sized), each with the PyTorch and the one-kernel packing; TensorRT FP16 | results/detector_*.json |
 | ds_pack.py | Live DeepStream run at K cameras, rising until it falls behind real time (5 analysed frames a second per camera) | results/live_*.json |
-| run_all.py | All of the above, a run without the tracker to price it, and the L4 projection | results/SUMMARY.md |
+| run_all.py | All of the above, plus runs without the tracker, with the old packing and with every box attached, to price each; and the L4 projection | results/SUMMARY.md |
 
 Setups in the live ladder:
 - `pipeline_only` is decode, batching and conversion with no detector. It shows the decoding limit.
@@ -81,8 +81,32 @@ Each result file records `pacing`, `push_timeout_ms`, `tracker_overrides` and `d
 so the first run stays for comparison:
 
 ```bash
-python3 run_all.py --results results-fix1 --ladder 40,50,60,75,90,110,130,160
+python3 run_all.py --results results-fix1
 ```
+
+## Priority 2 and 3 changes
+
+- **One kernel packs every camera** (`fused_pack.py`, written in Triton, which ships with PyTorch). Before, packing
+  launched 3–4 small PyTorch kernels per camera from a Python loop and refilled every canvas with grey each batch.
+  Now a small table of frame addresses goes up and one launch reads each zone straight from the DeepStream surface.
+  At start-up it is checked against the PyTorch packing on random frames; if Triton can't run or the check differs,
+  the run falls back to PyTorch and the result file says why (`pack`, `pack_fallback`, `pack_check_max_diff`).
+- **Fewer boxes handed to the tracker, mapped back without a Python loop.** Boxes are mapped to their cameras with
+  array maths, and only boxes whose feet are inside the camera's zone are attached (`--attach all` for every box).
+  The result file shows both `detections_per_frame` and `objects_per_frame` (attached).
+- **Mixed streams** (`--stream mixed`): most cameras on the substream; the 3 cameras with the smallest zones, where
+  people look smallest, on the main stream at twice the scale. One pipeline, one engine. nvstreammux scales every
+  source to 1280×720, so substream cameras arrive upscaled: they keep substream detail and a quarter of the decoding.
+  `--main-ids ID,ID` picks the cameras by hand.
+- **15 fps cameras** (`--src-fps 15`): clips made at 15 fps, every 3rd frame analysed, for cameras set to send less;
+  about 40% less decoding.
+- **Finer ladder**: 40, 45, 50, 55, 60, 75, 90, 110, 130, 160, 200 cameras, stopping at the first that falls behind.
+  New setups: main and sub at 15 fps, a 15 fps decode-only run, and mixed. At the best substream count, three
+  extra runs price the tracker, the new packing and the zone-only boxes. The full run takes about 1.5–2 hours.
+
+Checked on the Mac: the kernel's arithmetic, copied into NumPy, matches the PyTorch packing (largest difference
+0.00003), the zone test agrees with OpenCV on 5,000 random points, and the vectorised mapping passes the
+round-trip test. The Triton kernel itself has not run yet: the PC run is its first test.
 
 
 
