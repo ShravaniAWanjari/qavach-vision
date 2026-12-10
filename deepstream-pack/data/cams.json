@@ -1,0 +1,298 @@
+[
+ {
+  "id": "PER-52",
+  "name": "Berth 3 \u00b7 access gate",
+  "clip": "5a3b1e00000f.mp4",
+  "zone": [
+   [
+    19.5,
+    70.0
+   ],
+   [
+    73.3,
+    64.0
+   ],
+   [
+    95.3,
+    75.5
+   ],
+   [
+    55.0,
+    96.5
+   ],
+   [
+    17.8,
+    98.2
+   ],
+   [
+    10.1,
+    92.4
+   ],
+   [
+    12.8,
+    78.0
+   ],
+   [
+    16.5,
+    77.0
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "DCK-82",
+  "name": "Berth 4 \u00b7 deck fire watch",
+  "clip": "5a3b1e000005.mp4",
+  "zone": [
+   [
+    0.4,
+    7.5
+   ],
+   [
+    99.9,
+    8.4
+   ],
+   [
+    99.4,
+    98.7
+   ],
+   [
+    0.6,
+    98.7
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "QUA-134",
+  "name": "Gate \u00b7 pedestrian crossing",
+  "clip": "5a3b1e000008.mp4",
+  "zone": [
+   [
+    0,
+    0
+   ],
+   [
+    100,
+    0
+   ],
+   [
+    100,
+    100
+   ],
+   [
+    0,
+    100
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "QUA-133",
+  "name": "Berth 2 \u00b7 night apron",
+  "clip": "5a3b1e000009.mp4",
+  "zone": [
+   [
+    31.6,
+    11.8
+   ],
+   [
+    0.1,
+    32.7
+   ],
+   [
+    0.5,
+    98.8
+   ],
+   [
+    69.4,
+    99.5
+   ],
+   [
+    52.5,
+    9.3
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "GTE-52",
+  "name": "Gate \u00b7 guard post",
+  "clip": "5a3b1e00000a.mp4",
+  "zone": [
+   [
+    1.0,
+    1.0
+   ],
+   [
+    99.0,
+    1.0
+   ],
+   [
+    99.0,
+    99.0
+   ],
+   [
+    1.0,
+    99.0
+   ]
+  ],
+  "scale_sized_mac": 0.25
+ },
+ {
+  "id": "GTE-55",
+  "name": "Terminal car park",
+  "clip": "5a3b1e00000b.mp4",
+  "zone": [
+   [
+    0.0,
+    22.0
+   ],
+   [
+    100.0,
+    22.0
+   ],
+   [
+    100.0,
+    100.0
+   ],
+   [
+    0.0,
+    100.0
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "GTE-53",
+  "name": "Berth 3 \u00b7 vehicle marshalling lane",
+  "clip": "5a3b1e000010.mp4",
+  "zone": [
+   [
+    39.6,
+    82.3
+   ],
+   [
+    73.7,
+    73.3
+   ],
+   [
+    79.7,
+    81.5
+   ],
+   [
+    50.3,
+    94.8
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "YRD-244",
+  "name": "Berth 3 \u00b7 vehicle lane pedestrians",
+  "clip": "5a3b1e000011.mp4",
+  "zone": [
+   [
+    30.9,
+    22.6
+   ],
+   [
+    0,
+    83.1
+   ],
+   [
+    0.6,
+    99.2
+   ],
+   [
+    99.5,
+    98.9
+   ],
+   [
+    99.7,
+    1.5
+   ],
+   [
+    31.1,
+    0.2
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "SPL-01",
+  "name": "Berth 1 \u00b7 fuel hose quay",
+  "clip": "5a3b1e00000c.mp4",
+  "zone": [
+   [
+    1.6,
+    100
+   ],
+   [
+    0,
+    100
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    79.5,
+    0
+   ],
+   [
+    79.4,
+    99.2
+   ]
+  ],
+  "scale_sized_mac": 0.25
+ },
+ {
+  "id": "YRD-242",
+  "name": "Yard \u00b7 forklift and utility lane",
+  "clip": "5a3b1e00000d.mp4",
+  "zone": [
+   [
+    0,
+    20
+   ],
+   [
+    100,
+    20
+   ],
+   [
+    100,
+    100
+   ],
+   [
+    0,
+    100
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ },
+ {
+  "id": "YRD-243",
+  "name": "Yard \u00b7 forklift crossing",
+  "clip": "5a3b1e00000e.mp4",
+  "zone": [
+   [
+    0,
+    0
+   ],
+   [
+    100,
+    0
+   ],
+   [
+    100,
+    100
+   ],
+   [
+    0,
+    100
+   ]
+  ],
+  "scale_sized_mac": 0.5
+ }
+]

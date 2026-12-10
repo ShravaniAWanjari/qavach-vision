@@ -1,0 +1,7 @@
+results/
+engines/
+media/
+__pycache__/
+*.pyc
+test_mac.py
+mac_results/
