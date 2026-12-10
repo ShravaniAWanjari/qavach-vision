@@ -1,0 +1,185 @@
+{
+ "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+ "rows": [
+  {
+   "stream": "main",
+   "mode": "full",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 11,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 18.6,
+   "ms_per_camera_frame": 1.691,
+   "cameras_at_5fps_100pct": 118,
+   "cameras_at_5fps_80pct": 95
+  },
+  {
+   "stream": "main",
+   "mode": "full",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 55,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 75.42,
+   "ms_per_camera_frame": 1.371,
+   "cameras_at_5fps_100pct": 146,
+   "cameras_at_5fps_80pct": 117
+  },
+  {
+   "stream": "main",
+   "mode": "full",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 110,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 138.43,
+   "ms_per_camera_frame": 1.258,
+   "cameras_at_5fps_100pct": 159,
+   "cameras_at_5fps_80pct": 127
+  },
+  {
+   "stream": "main",
+   "mode": "full",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 220,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 277.83,
+   "ms_per_camera_frame": 1.263,
+   "cameras_at_5fps_100pct": 158,
+   "cameras_at_5fps_80pct": 127
+  },
+  {
+   "stream": "main",
+   "mode": "pack_same",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 4,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 253207,
+   "ms_per_step": 56.9,
+   "ms_per_camera_frame": 5.173,
+   "cameras_at_5fps_100pct": 39,
+   "cameras_at_5fps_80pct": 31
+  },
+  {
+   "stream": "main",
+   "mode": "pack_same",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 17,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 215226,
+   "ms_per_step": 118.4,
+   "ms_per_camera_frame": 2.153,
+   "cameras_at_5fps_100pct": 93,
+   "cameras_at_5fps_80pct": 74
+  },
+  {
+   "stream": "main",
+   "mode": "pack_same",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 33,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 208896,
+   "ms_per_step": 184.78,
+   "ms_per_camera_frame": 1.68,
+   "cameras_at_5fps_100pct": 119,
+   "cameras_at_5fps_80pct": 95
+  },
+  {
+   "stream": "main",
+   "mode": "pack_same",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 66,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 208896,
+   "ms_per_step": 307.05,
+   "ms_per_camera_frame": 1.396,
+   "cameras_at_5fps_100pct": 143,
+   "cameras_at_5fps_80pct": 115
+  },
+  {
+   "stream": "main",
+   "mode": "pack_sized",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 3,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 189905,
+   "ms_per_step": 58.14,
+   "ms_per_camera_frame": 5.285,
+   "cameras_at_5fps_100pct": 38,
+   "cameras_at_5fps_80pct": 30
+  },
+  {
+   "stream": "main",
+   "mode": "pack_sized",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 15,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 189905,
+   "ms_per_step": 70.29,
+   "ms_per_camera_frame": 1.278,
+   "cameras_at_5fps_100pct": 156,
+   "cameras_at_5fps_80pct": 125
+  },
+  {
+   "stream": "main",
+   "mode": "pack_sized",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 29,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 183575,
+   "ms_per_step": 132.39,
+   "ms_per_camera_frame": 1.204,
+   "cameras_at_5fps_100pct": 166,
+   "cameras_at_5fps_80pct": 133
+  },
+  {
+   "stream": "main",
+   "mode": "pack_sized",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 57,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 180410,
+   "ms_per_step": 251.28,
+   "ms_per_camera_frame": 1.142,
+   "cameras_at_5fps_100pct": 175,
+   "cameras_at_5fps_80pct": 140
+  }
+ ]
+}

@@ -1,0 +1,31 @@
+{
+ "mode": "pack_sized",
+ "stream": "main",
+ "frame": "1280x720",
+ "cameras": 20,
+ "tracker": "nvsort",
+ "fps_target": 5,
+ "detector_images_per_batch": 5,
+ "image_shape": [
+  1088,
+  640
+ ],
+ "pixels_per_camera_frame": 174080,
+ "seconds": 45.0,
+ "fps_per_camera_mean": 9.266,
+ "fps_per_camera_min": 9.266,
+ "kept_up_pct": 185.3,
+ "batches": 419,
+ "batch_fill_mean": 20.0,
+ "probe_ms_p50": 106.9,
+ "probe_ms_p95": 116.2,
+ "probe_busy_pct": 99.8,
+ "objects_per_frame": 9.05,
+ "tracked_share": null,
+ "cpu_cores": 2.84,
+ "cpu_cores_per_camera": 0.1421,
+ "gpu_busy_pct": 47.9,
+ "nvdec_busy_pct": 45.6,
+ "gpu_mem_mb_max": 2762,
+ "kept_up": true
+}

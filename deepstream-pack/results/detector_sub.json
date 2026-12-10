@@ -1,0 +1,185 @@
+{
+ "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+ "rows": [
+  {
+   "stream": "sub",
+   "mode": "full",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 11,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 17.99,
+   "ms_per_camera_frame": 1.635,
+   "cameras_at_5fps_100pct": 122,
+   "cameras_at_5fps_80pct": 98
+  },
+  {
+   "stream": "sub",
+   "mode": "full",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 55,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 72.65,
+   "ms_per_camera_frame": 1.321,
+   "cameras_at_5fps_100pct": 151,
+   "cameras_at_5fps_80pct": 121
+  },
+  {
+   "stream": "sub",
+   "mode": "full",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 110,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 127.09,
+   "ms_per_camera_frame": 1.155,
+   "cameras_at_5fps_100pct": 173,
+   "cameras_at_5fps_80pct": 138
+  },
+  {
+   "stream": "sub",
+   "mode": "full",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 220,
+   "image_shape": [
+    384,
+    640
+   ],
+   "pixels_per_camera_frame": 245760,
+   "ms_per_step": 261.67,
+   "ms_per_camera_frame": 1.189,
+   "cameras_at_5fps_100pct": 168,
+   "cameras_at_5fps_80pct": 135
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_same",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 4,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 253207,
+   "ms_per_step": 48.36,
+   "ms_per_camera_frame": 4.397,
+   "cameras_at_5fps_100pct": 45,
+   "cameras_at_5fps_80pct": 36
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_same",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 17,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 215226,
+   "ms_per_step": 119.95,
+   "ms_per_camera_frame": 2.181,
+   "cameras_at_5fps_100pct": 92,
+   "cameras_at_5fps_80pct": 73
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_same",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 33,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 208896,
+   "ms_per_step": 183.06,
+   "ms_per_camera_frame": 1.664,
+   "cameras_at_5fps_100pct": 120,
+   "cameras_at_5fps_80pct": 96
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_same",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 66,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 208896,
+   "ms_per_step": 309.04,
+   "ms_per_camera_frame": 1.405,
+   "cameras_at_5fps_100pct": 142,
+   "cameras_at_5fps_80pct": 114
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_sized",
+   "cameras_in_step": 11,
+   "detector_images_per_step": 3,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 189905,
+   "ms_per_step": 57.69,
+   "ms_per_camera_frame": 5.244,
+   "cameras_at_5fps_100pct": 38,
+   "cameras_at_5fps_80pct": 31
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_sized",
+   "cameras_in_step": 55,
+   "detector_images_per_step": 15,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 189905,
+   "ms_per_step": 66.02,
+   "ms_per_camera_frame": 1.2,
+   "cameras_at_5fps_100pct": 167,
+   "cameras_at_5fps_80pct": 133
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_sized",
+   "cameras_in_step": 110,
+   "detector_images_per_step": 29,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 183575,
+   "ms_per_step": 125.07,
+   "ms_per_camera_frame": 1.137,
+   "cameras_at_5fps_100pct": 176,
+   "cameras_at_5fps_80pct": 141
+  },
+  {
+   "stream": "sub",
+   "mode": "pack_sized",
+   "cameras_in_step": 220,
+   "detector_images_per_step": 57,
+   "image_shape": [
+    1088,
+    640
+   ],
+   "pixels_per_camera_frame": 180410,
+   "ms_per_step": 246.21,
+   "ms_per_camera_frame": 1.119,
+   "cameras_at_5fps_100pct": 179,
+   "cameras_at_5fps_80pct": 143
+  }
+ ]
+}
